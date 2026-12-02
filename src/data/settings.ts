@@ -100,3 +100,9 @@ export const defaultSettings: AppSettings = {
   sizes: ["XS", "S", "M", "L", "XL", "XXL"],
   banks: ["BCA", "BRI", "Mandiri", "BNI", "BSI"],
 };
+
+export function normalizeBrandSettings(brand: Partial<BrandSettings> | null | undefined): BrandSettings {
+  const normalized = { ...defaultSettings.brand, ...brand };
+  if (["logo.jpg", "./logo.jpg", "/logo.jpg"].includes(normalized.logo)) normalized.logo = "";
+  return normalized;
+}

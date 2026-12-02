@@ -26,8 +26,9 @@ import { getAllowedMenus, hasAction, ensureRoles } from "./data/roles";
 import { MENU_PAGES } from "./data/menuPages";
 import { todayISO } from "./lib/dates";
 import { getTier } from "./data/members";
-import { defaultSettings } from "./data/settings";
+import { defaultSettings, normalizeBrandSettings } from "./data/settings";
 import type { BrandSettings } from "./data/settings";
+import { assetUrl } from "./lib/assets";
 import { checkForAppUpdate, type AppUpdate } from "./lib/appUpdate";
 import { notifyUser, requestNotificationPermission } from "./lib/notifications";
 import { supabase } from "./lib/supabase";
@@ -74,14 +75,15 @@ function saveReadAt(next: { chat: string; history: string }) {
 function loadBrandCache(): BrandSettings {
   try {
     const raw = localStorage.getItem(BRAND_CACHE_KEY);
-    if (raw) return { ...defaultSettings.brand, ...JSON.parse(raw) };
+    if (raw) return normalizeBrandSettings(JSON.parse(raw));
   } catch { /* ignore */ }
   return defaultSettings.brand;
 }
 
-function MenuLoading({ name, description }: { name: string; description: string }) {
+function MenuLoading({ name, description, image }: { name: string; description: string; image: string }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
+      {image && <img src={assetUrl(image)} alt="" className="max-h-28 max-w-28 object-contain" />}
       <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{name}</div>
       <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{description}</div>
     </div>
@@ -114,7 +116,7 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     flush,
   } = useSyncedStore(authReady && Boolean(authSession));
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
-  const [brandCache] = useState(loadBrandCache);
+  const [brandCache, setBrandCache] = useState(loadBrandCache);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
   const [unreadCounts, setUnreadCounts] = useState(loadUnreadCounts);
   const [sessionVersions, setSessionVersions] = useState<Record<string, number>>({});
@@ -167,6 +169,7 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
 
   useEffect(() => {
     if (!ready || !authSession) return;
+    setBrandCache(settings.brand);
     try { localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify(settings.brand)); } catch { /* ignore */ }
   }, [ready, authSession, settings.brand]);
 
@@ -602,6 +605,7 @@ const handleResetSalary = (): Promise<ResetResult> =>
   if (!authReady || (authSession && !ready)) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
+        {brandCache.loadingImage && <img src={assetUrl(brandCache.loadingImage)} alt="" className="max-h-28 max-w-28 object-contain" />}
         <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{brandCache.name}</div>
         <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{brandCache.loadingDescription}</div>
       </div>
@@ -612,7 +616,7 @@ const handleResetSalary = (): Promise<ResetResult> =>
     return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
   }
   if (!currentUser) {
-    return <MenuLoading name={brandCache.name} description={brandCache.loadingDescription} />;
+    return <MenuLoading name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
   }
 
   const role = currentUser.role;
@@ -703,7 +707,7 @@ const canDepositBank = has("deposit", "bank");
       />
 
       <div className="flex-1 min-w-0 overflow-hidden">
-        <Suspense fallback={<MenuLoading name={settings.brand.name} description={settings.brand.loadingDescription} />}>
+        <Suspense fallback={<MenuLoading name={settings.brand.name} description={settings.brand.loadingDescription} image={settings.brand.loadingImage} />}>
         {safeTab === "pos" && (
           <POSView
             key={activeStore}

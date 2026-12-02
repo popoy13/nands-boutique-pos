@@ -1,4 +1,4 @@
-export function compressImage(file: File, maxDim = 800, quality = 0.7): Promise<string> {
+export function compressImage(file: File, maxDim = 800, quality = 0.7, preserveTransparency = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -16,10 +16,12 @@ export function compressImage(file: File, maxDim = 800, quality = 0.7): Promise<
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) { reject(new Error("Canvas tidak didukung")); return; }
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, width, height);
+      if (!preserveTransparency) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+      }
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", quality));
+      resolve(canvas.toDataURL(preserveTransparency ? "image/webp" : "image/jpeg", quality));
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Gagal membaca gambar")); };
     img.src = url;

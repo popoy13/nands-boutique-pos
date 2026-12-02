@@ -32,6 +32,8 @@ export interface BrandSettings {
   logo: string;
   name: string;
   tagline: string;
+  loadingImage: string;
+  loadingDescription: string;
 }
 
 export interface BarcodeSettings {
@@ -83,7 +85,7 @@ export interface AppSettings {
 export const defaultSettings: AppSettings = {
   printer: { printerName: "Printer Thermal", paperWidth: 80, copies: 1, autoPrint: false, receiptLogo: "", showTax: true, showCashier: true, showDate: true, showTime: true, showChange: true, footerText: "Terima kasih telah berbelanja!\nwww.nandsboutique.id" },
   salarySlip: { paperSize: "A4", showName: true, showPosition: true, showDate: true, showLocation: true, showAttendance: true, showSales: true, showTarget: true, showBonus: true, showAcknowledge: true },
-  brand: { logo: "", name: "NANDS BOUTIQUE", tagline: "Point of Sale System" },
+  brand: { logo: "", name: "NANDS BOUTIQUE", tagline: "Point of Sale System", loadingImage: "loadingscreen.png", loadingDescription: "sabar guys loading dulu" },
   roles: DEFAULT_ROLES,
   barcode: { mode: "camera", beep: true, vibrate: false, stripPrefix: "", stripSuffix: "", enterEndsScan: true },
   payments: {
@@ -104,6 +106,8 @@ export function normalizeBrandSettings(brand: Partial<BrandSettings> | null | un
     logo: brand?.logo ?? defaultSettings.brand.logo,
     name: brand?.name ?? defaultSettings.brand.name,
     tagline: brand?.tagline ?? defaultSettings.brand.tagline,
+    loadingImage: brand?.loadingImage ?? defaultSettings.brand.loadingImage,
+    loadingDescription: brand?.loadingDescription ?? defaultSettings.brand.loadingDescription,
   };
   if (["logo.jpg", "./logo.jpg", "/logo.jpg"].includes(normalized.logo)) normalized.logo = "";
   return normalized;

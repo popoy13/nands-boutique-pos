@@ -28,7 +28,6 @@ import { todayISO } from "./lib/dates";
 import { getTier } from "./data/members";
 import { defaultSettings, normalizeBrandSettings } from "./data/settings";
 import type { BrandSettings } from "./data/settings";
-import { assetUrl } from "./lib/assets";
 import { checkForAppUpdate, type AppUpdate } from "./lib/appUpdate";
 import { notifyUser, requestNotificationPermission } from "./lib/notifications";
 import { supabase } from "./lib/supabase";
@@ -78,21 +77,6 @@ function loadBrandCache(): BrandSettings {
     if (raw) return normalizeBrandSettings(JSON.parse(raw));
   } catch { /* ignore */ }
   return defaultSettings.brand;
-}
-
-function LoadingScreen({ name, description, image }: { name: string; description: string; image: string }) {
-  return (
-    <div className="loading-screen" role="status" aria-label={description || "Memuat"}>
-      {image && <img src={assetUrl(image)} alt="" className="loading-screen__image" />}
-      <div className="loading-screen__name">{name}</div>
-      <div className="loading-screen__description">{description}</div>
-      <div className="loading-screen__dots" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </div>
-    </div>
-  );
 }
 
 export default function App({ menu = "index" }: { menu?: string } = {}) {
@@ -608,14 +592,14 @@ const handleResetSalary = (): Promise<ResetResult> =>
     });
 
   if (!authReady || (authSession && !ready)) {
-    return <LoadingScreen name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
+    return <div className="h-full" aria-busy="true" />;
   }
 
   if (!authSession) {
     return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
   }
   if (!currentUser) {
-    return <LoadingScreen name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
+    return <div className="h-full" aria-busy="true" />;
   }
 
   const role = currentUser.role;
@@ -706,7 +690,7 @@ const canDepositBank = has("deposit", "bank");
       />
 
       <div className="flex-1 min-w-0 overflow-hidden">
-        <Suspense fallback={<LoadingScreen name={settings.brand.name} description={settings.brand.loadingDescription} image={settings.brand.loadingImage} />}>
+        <Suspense fallback={<div className="h-full" aria-busy="true" />}>
         {safeTab === "pos" && (
           <POSView
             key={activeStore}

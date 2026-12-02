@@ -28,7 +28,6 @@ import { todayISO } from "./lib/dates";
 import { getTier } from "./data/members";
 import { defaultSettings } from "./data/settings";
 import type { BrandSettings } from "./data/settings";
-import { assetUrl } from "./lib/assets";
 import { checkForAppUpdate, type AppUpdate } from "./lib/appUpdate";
 import { notifyUser, requestNotificationPermission } from "./lib/notifications";
 import { supabase } from "./lib/supabase";
@@ -80,13 +79,10 @@ function loadBrandCache(): BrandSettings {
   return defaultSettings.brand;
 }
 
-function MenuLoading({ image, name, description }: { image: string; name: string; description: string }) {
+function MenuLoading({ name, description }: { name: string; description: string }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
-      <div className="swipe-card relative w-16 h-16 rounded-2xl overflow-hidden shrink-0" style={{ background: "var(--secondary)" }}>
-        <img src={assetUrl(image)} alt={name} className="w-16 h-16 object-cover" />
-        <div className="swipe-sweep" />
-      </div>
+      <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{name}</div>
       <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{description}</div>
     </div>
   );
@@ -606,10 +602,6 @@ const handleResetSalary = (): Promise<ResetResult> =>
   if (!authReady || (authSession && !ready)) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
-        <div className="swipe-card relative w-16 h-16 rounded-2xl overflow-hidden shrink-0" style={{ background: "rgba(124,58,237,0.12)" }}>
-          <img src={assetUrl(brandCache.loadingImage)} alt={brandCache.name} className="w-16 h-16 object-cover" />
-          <div className="swipe-sweep" />
-        </div>
         <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{brandCache.name}</div>
         <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{brandCache.loadingDescription}</div>
       </div>
@@ -620,7 +612,7 @@ const handleResetSalary = (): Promise<ResetResult> =>
     return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
   }
   if (!currentUser) {
-    return <MenuLoading image={brandCache.loadingImage} name={brandCache.name} description={brandCache.loadingDescription} />;
+    return <MenuLoading name={brandCache.name} description={brandCache.loadingDescription} />;
   }
 
   const role = currentUser.role;
@@ -711,7 +703,7 @@ const canDepositBank = has("deposit", "bank");
       />
 
       <div className="flex-1 min-w-0 overflow-hidden">
-        <Suspense fallback={<MenuLoading image={settings.brand.loadingImage} name={settings.brand.name} description={settings.brand.loadingDescription} />}>
+        <Suspense fallback={<MenuLoading name={settings.brand.name} description={settings.brand.loadingDescription} />}>
         {safeTab === "pos" && (
           <POSView
             key={activeStore}

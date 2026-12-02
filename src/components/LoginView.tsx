@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { assetUrl } from "../lib/assets";
 
 interface Props {
-  brand: { logo: string; name: string; tagline: string };
+  brand: { name: string; tagline: string };
   notice?: string;
   onLogin: (email: string, password: string) => Promise<void>;
 }
@@ -31,11 +30,6 @@ export default function LoginView({ brand, notice, onLogin }: Props) {
     <div className="h-full min-h-screen flex items-center justify-center px-4 py-8" style={{ background: "var(--sidebar)" }}>
       <div className="w-full max-w-sm rounded-2xl p-6 shadow-2xl" style={{ background: "var(--card)" }}>
         <div className="text-center mb-7">
-          <img
-            src={assetUrl(brand.logo)}
-            alt={brand.name}
-            className="w-14 h-14 rounded-2xl object-cover mx-auto mb-3"
-          />
           <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 800, fontSize: 24 }}>
             {brand.name}
           </div>

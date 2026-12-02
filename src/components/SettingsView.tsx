@@ -196,7 +196,6 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
   const [toast, setToast] = useState("");
   const [toastOk, setToastOk] = useState(true);
   const logoRef = useRef<HTMLInputElement>(null);
-  const loadingImageRef = useRef<HTMLInputElement>(null);
   const receiptLogoRef = useRef<HTMLInputElement>(null);
   const isAdmin = currentUser?.role === "admin";
 
@@ -270,7 +269,7 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
     setTimeout(() => setToast(""), 3000);
   };
 
-  const uploadBrandImage = async (field: "logo" | "loadingImage", input: HTMLInputElement) => {
+  const uploadBrandImage = async (input: HTMLInputElement) => {
     const file = input.files?.[0];
     if (!file) return;
     const imgErr = validateImageFile(file);
@@ -280,8 +279,8 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
       return;
     }
     try {
-      const dataUrl = await compressImage(file, field === "logo" ? 512 : 800, 0.82, true);
-      setDraftBrand(brand => ({ ...brand, [field]: dataUrl }));
+      const dataUrl = await compressImage(file, 512, 0.82, true);
+      setDraftBrand(brand => ({ ...brand, logo: dataUrl }));
     } catch {
       showToast("Gagal membaca gambar", false);
     }
@@ -1130,7 +1129,7 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
       {tab === "brand" && (
         <div className="w-full p-5 rounded-2xl" style={{ background: "var(--card)", border: "1.5px solid var(--border)" }}>
           <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 600, fontSize: 13 }} className="mb-1">Menu Utama</div>
-          <div className="text-xs mb-5" style={{ color: "var(--muted-foreground)" }}>Ubah foto dan nama aplikasi, serta foto dan teks loading screen.</div>
+          <div className="text-xs mb-5" style={{ color: "var(--muted-foreground)" }}>Ubah foto logo dan nama aplikasi.</div>
 
           <div className="mb-4">
             <label className="block text-xs font-semibold mb-2" style={{ color: "var(--muted-foreground)" }}>FOTO LOGO APLIKASI</label>
@@ -1140,7 +1139,7 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
                 : <div className="w-16 h-16 rounded-xl border flex items-center justify-center text-[10px] text-center shrink-0" style={{ borderColor: "var(--border)", color: "var(--muted-foreground)" }}>Belum ada foto</div>}
               <div className="flex flex-col gap-2">
                 <input ref={logoRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
-                  onChange={event => { void uploadBrandImage("logo", event.currentTarget); }} />
+                  onChange={event => { void uploadBrandImage(event.currentTarget); }} />
                 <button onClick={() => logoRef.current?.click()} className="px-3 py-2 rounded-xl text-xs font-semibold text-white" style={{ background: "var(--foreground)" }}>
                   Unggah Foto
                 </button>
@@ -1165,39 +1164,6 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
             <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>DESKRIPSI / TAGLINE</label>
             <input type="text" value={draftBrand.tagline} onChange={e => setDraftBrand(b => ({ ...b, tagline: e.target.value }))}
               className="w-full px-3 py-2.5 rounded-xl text-sm outline-none" style={field} />
-          </div>
-
-          <div className="mb-4">
-            <label className="block text-xs font-semibold mb-2" style={{ color: "var(--muted-foreground)" }}>FOTO LOADING SCREEN</label>
-            <div className="flex items-center gap-4">
-              {draftBrand.loadingImage
-                ? <img src={assetUrl(draftBrand.loadingImage)} alt="Foto loading screen" className="w-16 h-16 object-contain shrink-0" />
-                : <div className="w-16 h-16 rounded-xl border flex items-center justify-center text-[10px] text-center shrink-0" style={{ borderColor: "var(--border)", color: "var(--muted-foreground)" }}>Belum ada foto</div>}
-              <div className="flex flex-col gap-2">
-                <input ref={loadingImageRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
-                  onChange={event => { void uploadBrandImage("loadingImage", event.currentTarget); }} />
-                <button onClick={() => loadingImageRef.current?.click()} className="px-3 py-2 rounded-xl text-xs font-semibold text-white" style={{ background: "var(--foreground)" }}>
-                  Unggah Foto
-                </button>
-                {draftBrand.loadingImage
-                  ? <button onClick={() => setDraftBrand(brand => ({ ...brand, loadingImage: "" }))}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold" style={{ background: "var(--secondary)" }}>
-                      Hapus Foto
-                    </button>
-                  : <button onClick={() => setDraftBrand(brand => ({ ...brand, loadingImage: defaultSettings.brand.loadingImage }))}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold" style={{ background: "var(--secondary)" }}>
-                      Gunakan Foto Default
-                    </button>}
-              </div>
-            </div>
-            <div className="text-[10px] mt-1" style={{ color: "var(--muted-foreground)" }}>PNG transparan didukung. Maksimal 8 MB.</div>
-          </div>
-
-          <div className="mb-4">
-            <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>DESKRIPSI LOADING SCREEN</label>
-            <input type="text" value={draftBrand.loadingDescription} onChange={e => setDraftBrand(b => ({ ...b, loadingDescription: e.target.value }))}
-              className="w-full px-3 py-2.5 rounded-xl text-sm outline-none" style={field} />
-            <div className="text-[10px] mt-1" style={{ color: "var(--muted-foreground)" }}>Teks yang tampil saat aplikasi sedang memuat</div>
           </div>
 
           <button onClick={saveBrand} className="w-full py-3 rounded-xl text-sm font-semibold text-white transition-all" style={{ background: "var(--foreground)" }}>

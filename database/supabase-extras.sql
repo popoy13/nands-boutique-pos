@@ -34,8 +34,8 @@ INSERT INTO transactions (id, transaction_date, store_id, store_name, cashier_id
      530000, 0, 'amount', NULL, 53000, 583000, 600000, 17000, 'cash', '', NULL, NULL, 0);
 
 -- ----------------------------------------------------------------------------
--- 2) ROW LEVEL SECURITY - aktifkan + policy akses penuh utk anon & authenticated
---    (ubah policy ini bila ingin membatasi akses per pengguna)
+-- 2) ROW LEVEL SECURITY - aman secara default. Jalankan release-security.sql
+--    untuk memberi policy kepada karyawan terautentikasi.
 -- ----------------------------------------------------------------------------
 DO $$
 DECLARE t TEXT;
@@ -43,9 +43,8 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['stores','categories','products','product_variants','store_stocks','employees','members','discounts','transactions','deleted_transactions','attendance_records','app_settings','expenses','cash_deposits'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS p_all_anon ON %I', t);
-    EXECUTE format('CREATE POLICY p_all_anon ON %I FOR ALL TO anon USING (true) WITH CHECK (true)', t);
     EXECUTE format('DROP POLICY IF EXISTS p_all_auth ON %I', t);
-    EXECUTE format('CREATE POLICY p_all_auth ON %I FOR ALL TO authenticated USING (true) WITH CHECK (true)', t);
+    EXECUTE format('REVOKE ALL ON TABLE %I FROM anon', t);
   END LOOP;
 END $$;
 

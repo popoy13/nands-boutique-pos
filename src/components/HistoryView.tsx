@@ -1,9 +1,8 @@
 ﻿import { useState, useMemo, useRef } from "react";
-import type { Transaction, DeletedTransaction } from "../data/types";
+import type { Transaction, DeletedTransaction, Employee } from "../data/types";
 import type { PrinterSettings, PaymentSettings } from "../data/settings";
 import DateRangeFilter, { todayISO } from "./DateRangeFilter";
 import { escapeHtml } from "../lib/sanitize";
-import { verifyPin } from "../lib/auth";
 import { recordAudit } from "../lib/security";
 import Pagination from "./Pagination";
 import EmptyState from "./EmptyState";
@@ -28,7 +27,8 @@ interface Props {
   brandName?: string;
   printer?: PrinterSettings;
   payments?: PaymentSettings;
-  currentUser?: { id: string; pin: string } | null;
+  currentUser?: Employee | null;
+  verifyPassword: (password: string) => Promise<void>;
 }
 
 const BUILTIN_LABELS: Record<string, string> = { cash: "Tunai", debit: "Kartu Debit", qris: "QRIS" };
@@ -42,7 +42,7 @@ const labelOf = (m: string, payments?: PaymentSettings) =>
 const colorOf = (m: string, payments?: PaymentSettings) =>
   BUILTIN_COLORS[m] ?? { bg: "var(--secondary)", text: "var(--muted-foreground)" };
 
-export default function HistoryView({ transactions, stores, canDelete = false, canPrint = true, canViewDeleted = false, deletedTransactions = [], onDelete, onUpdate, onPermanentDelete, brandName, printer, payments, currentUser }: Props) {
+export default function HistoryView({ transactions, stores, canDelete = false, canPrint = true, canViewDeleted = false, deletedTransactions = [], onDelete, onUpdate, onPermanentDelete, brandName, printer, payments, currentUser, verifyPassword }: Props) {
   const [tab, setTab] = useState<"active" | "deleted">("active");
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [selDeleted, setSelDeleted] = useState<DeletedTransaction | null>(null);
@@ -56,9 +56,9 @@ export default function HistoryView({ transactions, stores, canDelete = false, c
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [confirmPermDel, setConfirmPermDel] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
-  const [pinVerify, setPinVerify] = useState(false);
-  const [pinVerifyInput, setPinVerifyInput] = useState("");
-  const [pinVerifyError, setPinVerifyError] = useState("");
+  const [passwordVerify, setPasswordVerify] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -74,38 +74,25 @@ export default function HistoryView({ transactions, stores, canDelete = false, c
 
   const deletingRef = useRef(false);
 
-  const submitDeleteWithPin = async () => {
+  const submitDeleteWithPassword = async () => {
     if (!confirmDelete || !deleteReason.trim()) return;
     if (deletingRef.current) return;
-    if (!currentUser) {
-      deletingRef.current = true;
-      try {
-      recordAudit(currentUser, "transaction_delete", `${confirmDelete}, alasan="${deleteReason.trim()}"`);
-      onDelete?.(confirmDelete, deleteReason.trim());
-      setConfirmDelete(null);
-      setSelected(null);
-      } finally { deletingRef.current = false; }
-      return;
-    }
-    if (!pinVerify) { setPinVerifyError(""); setPinVerifyInput(""); setPinVerify(true); return; }
-    if (!pinVerifyInput) return;
+    if (!passwordVerify) { setPasswordError(""); setPasswordInput(""); setPasswordVerify(true); return; }
+    if (!passwordInput) return;
     deletingRef.current = true;
     try {
-    const pinOk = /^[a-f0-9]{64}$/i.test(currentUser.pin) || currentUser.pin.startsWith("pbkdf2$")
-      ? await verifyPin(pinVerifyInput, currentUser.pin)
-      : pinVerifyInput === currentUser.pin;
-    if (pinOk) {
+    await verifyPassword(passwordInput);
       recordAudit(currentUser, "transaction_delete", `${confirmDelete}, alasan="${deleteReason.trim()}"`);
       onDelete?.(confirmDelete, deleteReason.trim());
       setConfirmDelete(null);
-      setPinVerify(false);
-      setPinVerifyInput("");
+      setPasswordVerify(false);
+      setPasswordInput("");
       setSelected(null);
-    } else {
-      setPinVerifyError("PIN Anda salah");
-      setPinVerifyInput("");
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : "Verifikasi kata sandi gagal.");
+      setPasswordInput("");
     }
-    } finally { deletingRef.current = false; }
+    finally { deletingRef.current = false; }
   };
 
   const filtered = useMemo(() => {
@@ -326,7 +313,7 @@ export default function HistoryView({ transactions, stores, canDelete = false, c
             <div className="flex gap-2">
               <button onClick={() => setConfirmDelete(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Tidak</button>
               <button disabled={!deleteReason.trim()}
-                onClick={() => { setPinVerify(false); void submitDeleteWithPin(); }}
+                onClick={() => { setPasswordVerify(false); void submitDeleteWithPassword(); }}
                 className="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all"
                 style={{ background: deleteReason.trim() ? "#ef4444" : "var(--muted)", color: deleteReason.trim() ? "white" : "var(--muted-foreground)" }}>
                 Ya, Hapus
@@ -350,26 +337,24 @@ export default function HistoryView({ transactions, stores, canDelete = false, c
         </div>
       )}
 
-      {pinVerify && confirmDelete && (
+      {passwordVerify && confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="w-80 max-w-[90vw] rounded-2xl p-6 my-auto" style={{ background: "var(--card)" }}>
-            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi PIN</div>
-            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan PIN Anda untuk menghapus transaksi.</div>
-            {pinVerifyError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{pinVerifyError}</div>}
+            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi Kata Sandi</div>
+            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan kata sandi akun untuk menghapus transaksi.</div>
+            {passwordError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{passwordError}</div>}
             <input
               type="password"
-              inputMode="numeric"
-              maxLength={4}
-              value={pinVerifyInput}
-              onChange={e => { setPinVerifyInput(e.target.value.replace(/\D/g, "")); setPinVerifyError(""); }}
-              onKeyDown={e => { if (e.key === "Enter" && pinVerifyInput.length === 4) void submitDeleteWithPin(); }}
+              value={passwordInput}
+              onChange={e => { setPasswordInput(e.target.value); setPasswordError(""); }}
+              onKeyDown={e => { if (e.key === "Enter" && passwordInput) void submitDeleteWithPassword(); }}
               autoFocus
               className="w-full text-center text-xl px-3 py-3 rounded-xl mb-4 outline-none"
-              style={{ background: "var(--background)", border: "1.5px solid var(--border)", fontFamily: "'JetBrains Mono', monospace" }}
+              style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
             />
             <div className="flex gap-2">
-              <button onClick={() => { setPinVerify(false); setPinVerifyInput(""); setPinVerifyError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
-              <button onClick={() => void submitDeleteWithPin()} disabled={pinVerifyInput.length !== 4} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: pinVerifyInput.length === 4 ? "#ef4444" : "#d1d5db" }}>Hapus</button>
+              <button onClick={() => { setPasswordVerify(false); setPasswordInput(""); setPasswordError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
+              <button onClick={() => void submitDeleteWithPassword()} disabled={!passwordInput} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: passwordInput ? "#ef4444" : "#d1d5db" }}>Hapus</button>
             </div>
           </div>
         </div>

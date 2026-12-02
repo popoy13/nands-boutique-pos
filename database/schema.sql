@@ -93,8 +93,7 @@ CREATE TABLE employees (
     email       TEXT NOT NULL DEFAULT '',
     join_date   DATE NOT NULL DEFAULT CURRENT_DATE,
     salary      NUMERIC(14,2) NOT NULL DEFAULT 0,
-    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
-    pin         TEXT NOT NULL
+    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive'))
 );
 
 -- ----------------------------------------------------------------------------

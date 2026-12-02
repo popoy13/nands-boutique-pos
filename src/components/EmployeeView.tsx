@@ -6,7 +6,6 @@ import type { Employee, AttendanceRecord, Transaction, SalaryConfig, SalaryRecor
 import type { AppSettings } from "../data/settings";
 import { getRoleLabel, getRoleColor, ensureRoles } from "../data/roles";
 import type { RoleConfig } from "../data/roles";
-import { hashPin, isWeakPin, verifyPin } from "../lib/auth";
 import { recordAudit, bumpSessionVersion, loadSessionVersions } from "../lib/security";
 import { assetUrl } from "../lib/assets";
 import Pagination from "./Pagination";
@@ -49,6 +48,7 @@ interface Props {
   canGajiEdit?: boolean;
   canGajiDelete?: boolean;
   settings?: AppSettings;
+  verifyPassword: (password: string) => Promise<void>;
 }
 
 const emptyEmployee = (): Employee => ({
@@ -61,10 +61,9 @@ const emptyEmployee = (): Employee => ({
   joinDate: new Date().toISOString().slice(0, 10),
   salary: 0,
   status: "active",
-  pin: "",
 });
 
-export default function EmployeeView({ employees, stores, onSave, canEdit = true, canImport = true, canExport = true, canAdd = true, roles, currentUser, attendance = [], transactions = [], salaryConfig = [], salaryRecords = [], kasbon = [], onSaveSalaryConfig, onSaveSalaryRecords, onSaveKasbon, canGaji = false, canGajiAdd = false, canGajiEdit = false, canGajiDelete = false, settings }: Props) {
+export default function EmployeeView({ employees, stores, onSave, canEdit = true, canImport = true, canExport = true, canAdd = true, roles, currentUser, attendance = [], transactions = [], salaryConfig = [], salaryRecords = [], kasbon = [], onSaveSalaryConfig, onSaveSalaryRecords, onSaveKasbon, canGaji = false, canGajiAdd = false, canGajiEdit = false, canGajiDelete = false, settings, verifyPassword }: Props) {
   const [tab, setTab] = useState<"daftar" | "gaji">("daftar");
   const [search, setSearch] = useState("");
   const [filterStore, setFilterStore] = useState("all");
@@ -83,17 +82,15 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
   const [toast, setToast] = useState("");
   const [toastOk, setToastOk] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [pinInput, setPinInput] = useState("");
-  const [pinVerify, setPinVerify] = useState(false);
-  const [pinVerifyInput, setPinVerifyInput] = useState("");
-  const [pinVerifyError, setPinVerifyError] = useState("");
-  const [showPin, setShowPin] = useState(false);
+  const [passwordVerify, setPasswordVerify] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const importRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
 
   const roleConfigs = ensureRoles(roles);
-  const roleOptions = Object.entries(roleConfigs);
+  const roleOptions = Object.entries(roleConfigs).filter(([role]) => currentUser?.role === "admin" || role !== "admin");
 
   const showToast = (msg: string, ok = true) => { setToastOk(ok); setToast(msg); setTimeout(() => setToast(""), 3000); };
 
@@ -125,27 +122,18 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
   const handleSaveEmployee = async () => {
     if (savingRef.current) return;
     if (!editing || !editing.name.trim()) return;
-    const pinNew = pinInput.trim();
-    if (isNew && !pinNew) {
-      showToast("PIN login wajib diisi untuk karyawan baru", false);
+    const email = (editing.email ?? "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showToast("Email karyawan wajib diisi dengan format yang valid", false);
       return;
     }
-    if (pinNew && !/^\d{4}$/.test(pinNew)) {
-      showToast("PIN login harus tepat 4 digit angka", false);
-      return;
-    }
-    if (pinNew && isWeakPin(pinNew)) {
-      showToast("PIN terlalu lemah. Gunakan kombinasi yang sulit ditebak (contoh: 7361)", false);
+    if (employees.some(employee => employee.id !== editing.id && (employee.email ?? "").trim().toLowerCase() === email)) {
+      showToast("Email sudah digunakan oleh karyawan lain", false);
       return;
     }
     savingRef.current = true;
     try {
-      const pinHashed = pinNew
-        ? await hashPin(pinNew)
-        : /^\d{4}$/.test(editing.pin)
-          ? await hashPin(editing.pin)
-          : editing.pin;
-      const toSave: Employee = { ...editing, pin: pinHashed };
+      const toSave: Employee = { ...editing, email };
       if (isNew) {
         onSave([...employees, toSave]);
       } else {
@@ -160,10 +148,9 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
       }
       setEditing(null);
       setIsNew(false);
-      setPinInput("");
       showToast("Data karyawan disimpan");
       recordAudit(currentUser, isNew ? "employee_create" : "employee_update",
-        `${toSave.name} (${toSave.role}, toko=${toSave.storeId}${pinNew ? ", PIN diganti" : ""})`);
+        `${toSave.name} (${toSave.role}, toko=${toSave.storeId})`);
     } finally {
       savingRef.current = false;
     }
@@ -177,26 +164,24 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
     recordAudit(currentUser, "employee_delete", `${target?.name ?? id} (${target?.role ?? ""})`);
   };
 
-  const confirmPinDelete = () => {
+  const confirmPasswordDelete = () => {
     if (!confirmDelete) return;
-    setPinVerifyError("");
-    setPinVerifyInput("");
-    setPinVerify(true);
+    setPasswordError("");
+    setPasswordInput("");
+    setPasswordVerify(true);
   };
 
-  const submitPinDelete = async () => {
-    if (!confirmDelete || !pinVerifyInput || !currentUser) return;
-    const pinOk = /^[a-f0-9]{64}$/i.test(currentUser.pin) || currentUser.pin.startsWith("pbkdf2$")
-      ? await verifyPin(pinVerifyInput, currentUser.pin)
-      : pinVerifyInput === currentUser.pin;
-    if (pinOk) {
+  const submitPasswordDelete = async () => {
+    if (!confirmDelete || !passwordInput) return;
+    try {
+      await verifyPassword(passwordInput);
       handleDelete(confirmDelete);
-      setPinVerify(false);
-      setPinVerifyInput("");
+      setPasswordVerify(false);
+      setPasswordInput("");
       setConfirmDelete(null);
-    } else {
-      setPinVerifyError("PIN Anda salah");
-      setPinVerifyInput("");
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : "Verifikasi kata sandi gagal.");
+      setPasswordInput("");
     }
   };
 
@@ -254,7 +239,8 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
           const storeMatch = stores.find(s => s.name === row["Toko"]);
           const jabatan = String(row["Jabatan"] ?? "").trim();
           const labelToKey = new Map(roleOptions.map(([k, c]) => [c.label, k]));
-          const roleKey = labelToKey.get(jabatan) ?? allRoleByLabel(jabatan) ?? "staff";
+          const importedRole = labelToKey.get(jabatan) ?? allRoleByLabel(jabatan) ?? "staff";
+          const roleKey = importedRole;
           const rawName = String(row["Nama"] ?? "").trim().slice(0, 80);
           const rawEmail = String(row["Email"] ?? "").trim().slice(0, 120);
           const rawPhone = String(row["No. HP"] ?? "").trim().slice(0, 25);
@@ -267,31 +253,28 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
             role: roleKey,
             storeId: storeMatch?.id ?? "s1",
             phone: /^[+\d][\d\s()-]{5,}$/.test(rawPhone) ? rawPhone : "",
-            email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : "",
+            email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail.toLowerCase() : "",
             joinDate: /^\d{4}-\d{2}-\d{2}$/.test(rawJoin) ? rawJoin : "",
             salary,
             status: row["Status"] === "Aktif" ? "active" : "inactive",
-            pin: /^\d{4}$/.test(String(row["PIN"] ?? "").trim()) ? String(row["PIN"]).trim() : "",
           };
         }).filter(imp => imp.name.length > 0);
 
-        void (async () => {
-          const merged = [...employees];
-          for (const imp of imported) {
-            if (imp.pin) {
-              const pinHashed = await hashPin(imp.pin);
-              const idx = merged.findIndex(e => e.id === imp.id);
-              if (idx >= 0) merged[idx] = { ...imp, pin: pinHashed };
-              else merged.push({ ...imp, pin: pinHashed });
-            } else {
-              const idx = merged.findIndex(e => e.id === imp.id);
-              if (idx >= 0) merged[idx] = { ...imp, pin: merged[idx].pin };
-              else merged.push(imp);
-            }
-          }
-          onSave(merged);
-          showToast(`${imported.length} karyawan berhasil diimpor`);
-        })();
+        const merged = [...employees];
+        let importedCount = 0;
+        for (const imp of imported) {
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(imp.email)) continue;
+          if (imp.role === "admin" && currentUser?.role !== "admin") continue;
+          const idx = merged.findIndex(e => e.id === imp.id);
+          const existing = idx >= 0 ? merged[idx] : null;
+          if (existing?.authUserId && existing.email.toLowerCase() !== imp.email.toLowerCase()) continue;
+          if (merged.some(e => e.id !== imp.id && e.email.trim().toLowerCase() === imp.email.toLowerCase())) continue;
+          if (existing) merged[idx] = { ...existing, ...imp, authUserId: existing.authUserId };
+          else merged.push(imp);
+          importedCount++;
+        }
+        onSave(merged);
+        showToast(`${importedCount} karyawan berhasil diimpor${importedCount < imported.length ? `; ${imported.length - importedCount} dilewati karena email tidak valid/duplikat` : ""}`, importedCount > 0);
       } catch {
         showToast("Gagal membaca file Excel");
       }
@@ -354,63 +337,20 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
               <input
                 type={field.type}
                 value={(editing as any)[field.key]}
+                disabled={field.key === "email" && Boolean(editing.authUserId)}
                 onChange={e => setEditing(prev => prev ? { ...prev, [field.key]: field.type === "number" ? Number(e.target.value) : e.target.value } : null)}
                 className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
-                style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
+                style={{ background: "var(--background)", border: "1.5px solid var(--border)", opacity: field.key === "email" && editing.authUserId ? 0.6 : 1 }}
               />
+              {field.key === "email" && (
+                <div className="text-[11px] mt-1" style={{ color: "var(--muted-foreground)" }}>
+                  {editing.authUserId
+                    ? "Email akun tertaut hanya dapat diubah melalui Supabase Auth."
+                    : "Buat/invite akun karyawan di Supabase Auth dengan email yang sama."}
+                </div>
+              )}
             </div>
           ))}
-
-          <div>
-            <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>PIN Login (4 digit){isNew ? "" : " · kosongkan jika tidak diubah"}</label>
-            {!isNew && editing.pin && !/^\d{4}$/.test(editing.pin) && (
-              <div className="flex items-center gap-1.5 mb-2 px-3 py-2 rounded-xl" style={{ background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
-                <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="#16a34a" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>
-                <span className="text-[11px] font-semibold" style={{ color: "#16a34a" }}>PIN sudah diatur dan terenkripsi</span>
-              </div>
-            )}
-            {!isNew && /^\d{4}$/.test(editing.pin) && (
-              <div className="flex items-center gap-1.5 mb-2 px-3 py-2 rounded-xl" style={{ background: "#fffbeb", border: "1px solid #fde68a" }}>
-                <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="#d97706" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
-                <span className="text-[11px] font-semibold" style={{ color: "#d97706" }}>PIN belum terenkripsi — akan di-hash saat disimpan</span>
-              </div>
-            )}
-            <div className="relative">
-              <input
-                key={editing?.id}
-                type={showPin ? "text" : "password"}
-                inputMode="numeric"
-                maxLength={4}
-                value={pinInput}
-                placeholder={isNew ? "Contoh: 7361" : (!isNew && editing.pin && !/^\d{4}$/.test(editing.pin) ? "Kosongkan = tidak diubah" : "Contoh: 7361")}
-                onChange={e => { setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4)); }}
-                className="w-full px-3 py-2.5 pr-11 rounded-xl text-sm outline-none"
-                style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPin(v => !v)}
-                aria-label={showPin ? "Sembunyikan PIN" : "Lihat PIN"}
-                className="absolute top-1/2 -translate-y-1/2 right-2.5 w-7 h-7 rounded-lg flex items-center justify-center transition-all"
-                style={{ color: "var(--muted-foreground)" }}
-              >
-                {showPin ? (
-                  <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9.88 9.88a3 3 0 104.24 4.24" /><path d="M10.73 5.08A10.43 10.43 0 0112 5c7 0 10 7 10 7a13.16 13.16 0 01-1.67 2.68" /><path d="M6.61 6.61A13.526 13.526 0 000 12s3 7 10 7a9.74 9.74 0 005.39-1.61" /><line x1="2" y1="2" x2="22" y2="22" /></svg>
-                ) : (
-                  <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-                )}
-              </button>
-            </div>
-            <div className="text-[11px] mt-1" style={{ color: "var(--muted-foreground)" }}>
-              {isNew
-                ? "PIN disimpan sebagai hash — tidak dapat dilihat kembali setelah disimpan."
-                : /^\d{4}$/.test(editing.pin)
-                  ? "PIN masih teks biasa. Saat disimpan, PIN akan di-hash otomatis."
-                  : pinInput
-                    ? "PIN baru akan mengganti yang sudah ada."
-                    : "Kosongkan kolom ini jika tidak ingin mengubah PIN."}
-            </div>
-          </div>
 
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>Jabatan</label>
@@ -522,39 +462,37 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
         </div>
       )}
 
-      {confirmDelete && !pinVerify && (
+      {confirmDelete && !passwordVerify && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="w-80 max-w-[90vw] rounded-2xl p-6 my-auto" style={{ background: "var(--card)" }}>
             <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Hapus Karyawan?</div>
-            <div className="text-sm mb-5" style={{ color: "var(--muted-foreground)" }}>Konfirmasi PIN Anda untuk melanjutkan.</div>
+            <div className="text-sm mb-5" style={{ color: "var(--muted-foreground)" }}>Masukkan kata sandi akun untuk melanjutkan.</div>
             <div className="flex gap-2">
               <button onClick={() => setConfirmDelete(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Tidak</button>
-              <button onClick={confirmPinDelete} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: "#ef4444" }}>Ya</button>
+              <button onClick={confirmPasswordDelete} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: "#ef4444" }}>Ya</button>
             </div>
           </div>
         </div>
       )}
 
-      {pinVerify && confirmDelete && (
+      {passwordVerify && confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="w-80 max-w-[90vw] rounded-2xl p-6 my-auto" style={{ background: "var(--card)" }}>
-            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi PIN</div>
-            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan PIN Anda untuk menghapus karyawan ini.</div>
-            {pinVerifyError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{pinVerifyError}</div>}
+            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi Kata Sandi</div>
+            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan kata sandi akun untuk menghapus karyawan ini.</div>
+            {passwordError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{passwordError}</div>}
             <input
               type="password"
-              inputMode="numeric"
-              maxLength={4}
-              value={pinVerifyInput}
-              onChange={e => { setPinVerifyInput(e.target.value.replace(/\D/g, "")); setPinVerifyError(""); }}
-              onKeyDown={e => { if (e.key === "Enter" && pinVerifyInput.length === 4) submitPinDelete(); }}
+              value={passwordInput}
+              onChange={e => { setPasswordInput(e.target.value); setPasswordError(""); }}
+              onKeyDown={e => { if (e.key === "Enter" && passwordInput) void submitPasswordDelete(); }}
               autoFocus
-              className="w-full text-center text-xl font-mono tracking-[0.5em] px-3 py-3 rounded-xl mb-4 outline-none"
-              style={{ background: "var(--background)", border: "1.5px solid var(--border)", fontFamily: "'JetBrains Mono', monospace" }}
+              className="w-full px-3 py-3 rounded-xl mb-4 outline-none"
+              style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
             />
             <div className="flex gap-2">
-              <button onClick={() => { setPinVerify(false); setPinVerifyInput(""); setPinVerifyError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
-              <button onClick={submitPinDelete} disabled={pinVerifyInput.length !== 4} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: pinVerifyInput.length === 4 ? "#ef4444" : "#d1d5db" }}>Hapus</button>
+              <button onClick={() => { setPasswordVerify(false); setPasswordInput(""); setPasswordError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
+              <button onClick={() => void submitPasswordDelete()} disabled={!passwordInput} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: passwordInput ? "#ef4444" : "#d1d5db" }}>Hapus</button>
             </div>
           </div>
         </div>
@@ -588,7 +526,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
               )}
               {canAdd && (
                 <button
-                  onClick={() => { setEditing(emptyEmployee()); setIsNew(true); setPinInput(""); setShowPin(false); setPinVerify(false); setPinVerifyInput(""); }}
+                  onClick={() => { setEditing(emptyEmployee()); setIsNew(true); setPasswordVerify(false); setPasswordInput(""); }}
                   className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-white transition-all"
                   style={{ background: "var(--accent)", boxShadow: "0 4px 12px rgba(124,58,237,0.25)" }}>
                   <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
@@ -665,7 +603,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
                   </div>
 
                   {/* Actions */}
-                  {canEdit && <div className="flex items-center gap-1.5 shrink-0">
+                  {canEdit && (currentUser?.role === "admin" || emp.role !== "admin") && <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => handleToggleStatus(emp.id)}
                       className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
@@ -677,7 +615,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
                       </svg>
                     </button>
                     <button
-                      onClick={() => { setEditing({ ...emp }); setIsNew(false); setPinInput(/^\d{4}$/.test(emp.pin) ? emp.pin : ""); setShowPin(false); setPinVerify(false); setPinVerifyInput(""); }}
+                      onClick={() => { setEditing({ ...emp }); setIsNew(false); setPasswordVerify(false); setPasswordInput(""); }}
                       className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
                       style={{ background: "var(--secondary)" }}
                     >

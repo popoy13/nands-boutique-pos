@@ -7,5 +7,5 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://tbvutqehssdwy
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ccu_oJWKXd-IR-au3oySVw_9tABiXn_";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
+  auth: { persistSession: true, autoRefreshToken: true },
 });

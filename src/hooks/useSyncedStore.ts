@@ -52,7 +52,7 @@ export interface SyncedStore {
   flush: () => Promise<void>;
 }
 
-export function useSyncedStore(): SyncedStore {
+export function useSyncedStore(enabled = true): SyncedStore {
   const [ready, setReady] = useState(false);
   const [products, setProductsState] = useState<Product[]>(initialProducts);
   const [stores, setStoresState] = useState<Store[]>(initialStores);
@@ -462,22 +462,42 @@ async function writeTable(table: string, payload: unknown, onFail?: (table: stri
   /* --- initial load --- */
   useEffect(() => {
     let cancelled = false;
+    if (!enabled) {
+      setProductsState([]);
+      setStoresState([]);
+      setEmployeesState([]);
+      setMembersState([]);
+      setDiscountsState([]);
+      setAttendanceState([]);
+      setTransactionsState([]);
+      setDeletedTransactionsState([]);
+      setSettingsState(defaultSettings);
+      setCategoriesState([]);
+      setExpensesState([]);
+      setDepositsState([]);
+      setReady(true);
+      return () => { cancelled = true; };
+    }
+
+    setReady(false);
     (async () => {
-      const res = await loadAll();
-      if (cancelled) return;
-      if (res.ok && res.data) {
-        const d = res.data;
+      const res = await loadAll(core => {
+        if (cancelled) return;
+        const d = core;
         validEmpIdsRef.current = new Set(d.employees.map(e => e.id));
         setProductsState(d.products);
         setStoresState(d.stores);
         setEmployeesState(d.employees);
         setMembersState(d.members);
         setDiscountsState(d.discounts);
-        setAttendanceState(d.attendance);
-        setTransactionsState(d.transactions);
-        setDeletedTransactionsState(d.deletedTransactions);
         setSettingsState(d.settings);
         setCategoriesState(d.categories);
+        setReady(true);
+      });
+      if (cancelled) return;
+      if (res.ok && res.data) {
+        const d = res.data;
+        setAttendanceState(d.attendance);
         setExpensesState(d.expenses);
         setDepositsState(d.deposits);
         setSalaryConfigState(d.salaryConfig);
@@ -485,17 +505,24 @@ async function writeTable(table: string, payload: unknown, onFail?: (table: stri
         setKasbonState(d.kasbon);
         salaryRef.current = { config: d.salaryConfig, records: d.salaryRecords, kasbon: d.kasbon };
         setCategoriesCache(new Map(d.categories.map(c => [c.id, c.name])));
+        setTransactionsState(d.transactions);
+        setDeletedTransactionsState(d.deletedTransactions);
       } else {
         console.warn("[sync] Supabase belum disetup - jalankan database/supabase-setup.sql di SQL Editor. Memakai data lokal sementara.");
       }
       setReady(true);
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [enabled]);
 
   /* --- realtime: broadcast antar perangkat + resync saat reconnect --- */
   useEffect(() => {
-    const channel = supabase.channel("nands-pos");
+    if (!enabled) {
+      channelRef.current = null;
+      lastStatusRef.current = "";
+      return;
+    }
+    const channel = supabase.channel("nands-pos", { config: { private: true } });
     channelRef.current = channel;
     channel
       .on("broadcast", { event: "sync" }, (msg) => {
@@ -511,7 +538,7 @@ async function writeTable(table: string, payload: unknown, onFail?: (table: stri
         lastStatusRef.current = status;
       });
     return () => { supabase.removeChannel(channel); channelRef.current = null; };
-  }, []);
+  }, [enabled]);
 
   return {
     ready,

@@ -1,4 +1,4 @@
-const CACHE_NAME = "nands-pos-v1";
+const CACHE_NAME = "nands-pos-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -16,6 +16,19 @@ self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const requestUrl = new URL(event.request.url);
   if (requestUrl.origin !== self.location.origin) return;
+
+  if (requestUrl.pathname.endsWith("/manifest.webmanifest")) {
+    event.respondWith(
+      fetch(event.request).then(response => {
+        if (response.ok) {
+          const copy = response.clone();
+          void caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+        }
+        return response;
+      }).catch(() => caches.match(event.request)),
+    );
+    return;
+  }
 
   if (event.request.mode === "navigate") {
     event.respondWith(

@@ -3,7 +3,6 @@ import * as XLSX from "xlsx";
 import type { AttendanceRecord, Employee, SalaryConfig, SalaryRecord, Transaction, Kasbon } from "../data/types";
 import type { AppSettings } from "../data/settings";
 import { attendanceCountFor, salesTotalFor, computeSalary, upsertRecords, currentMonth } from "../data/salary";
-import { assetUrl } from "../lib/assets";
 import { safeRows } from "../lib/safeExport";
 import Pagination from "./Pagination";
 import EmptyState from "./EmptyState";
@@ -255,8 +254,6 @@ export default function SalaryView({ employees, stores, attendance, transactions
     const brand = settings?.brand;
     const company = brand?.name || "NAND'S BOUTIQUE";
     const tagline = brand?.tagline || "";
-    const logo = assetUrl(brand?.logo || "");
-    const logoSrc = logo && !/^[a-z][a-z0-9+.-]*:/i.test(logo) ? new URL(logo, window.location.href).href : logo;
     const storeClean = storeNameOf(stores, rec.storeId);
     const roleKey = employees.find(e => e.id === rec.employeeId)?.role;
     const roleLabel = (roleKey && settings?.roles?.[roleKey]?.label) || roleKey || "—";
@@ -292,8 +289,6 @@ export default function SalaryView({ employees, stores, attendance, transactions
   body{font-family:'Segoe UI',Arial,sans-serif;color:#111;background:#e5e7eb}
   .page{width:190mm;min-height:150mm;margin:10mm auto;background:#fff;padding:14mm;box-shadow:0 2px 14px rgba(0,0,0,.15)}
   .head{display:flex;align-items:center;gap:5mm;border-bottom:2px solid #111;padding-bottom:4mm}
-  .head img{height:18mm;max-width:60mm;object-fit:contain}
-  .logo-ph{width:18mm;height:18mm;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:9pt}
   .brand{flex:1}
   .brand h1{font-size:17pt;letter-spacing:.5px;line-height:1.1}
   .brand div{font-size:9pt;color:#555;margin-top:1mm}
@@ -315,7 +310,6 @@ export default function SalaryView({ employees, stores, attendance, transactions
 </style></head><body>
   <div class="page">
     <div class="head">
-      ${logoSrc ? `<img src="${esc(logoSrc)}" alt="Logo"/>` : `<div class="logo-ph">${esc(company.charAt(0))}</div>`}
       <div class="brand"><h1>${esc(company)}</h1><div>${esc(tagline)}${tagline && storeClean ? " • " : ""}${storeClean ? "Cabang " + esc(storeClean) : ""}</div></div>
       <div><span style="font-size:9pt;padding:1mm 3mm;border:1.5px solid #111;font-weight:700">${rec.paid ? "LUNAS" : "BELUM DIBAYAR"}</span></div>
     </div>
@@ -433,11 +427,6 @@ export default function SalaryView({ employees, stores, attendance, transactions
                 <div className="p-4">
                   <div className="flex items-center justify-between gap-2 border-b-2 border-black pb-2 mb-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      {assetUrl(settings?.brand?.logo || "") ? (
-                        <img src={assetUrl(settings?.brand?.logo || "")} alt="logo" className="h-8 w-8 object-contain" />
-                      ) : (
-                        <div className="w-8 h-8 bg-black text-white flex items-center justify-center font-bold">{String(settings?.brand?.name || "N").charAt(0)}</div>
-                      )}
                       <div className="min-w-0">
                         <div className="font-bold" style={{ fontFamily: "'Outfit', sans-serif" }}>{settings?.brand?.name || "NAND'S BOUTIQUE"}</div>
                         <div className="text-[9px] truncate">{workedStoresFor(slipRec.employeeId, slipRec.month)}</div>

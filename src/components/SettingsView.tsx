@@ -195,7 +195,6 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
   const [slipPreviewOpen, setSlipPreviewOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [toastOk, setToastOk] = useState(true);
-  const logoRef = useRef<HTMLInputElement>(null);
   const receiptLogoRef = useRef<HTMLInputElement>(null);
   const isAdmin = currentUser?.role === "admin";
 
@@ -1111,37 +1110,7 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
       {tab === "brand" && (
         <div className="w-full p-5 rounded-2xl" style={{ background: "var(--card)", border: "1.5px solid var(--border)" }}>
           <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 600, fontSize: 13 }} className="mb-1">Menu Utama</div>
-          <div className="text-xs mb-5" style={{ color: "var(--muted-foreground)" }}>Ubah logo, nama, deskripsi aplikasi, dan loading screen.</div>
-
-          <div className="mb-4">
-            <label className="block text-xs font-semibold mb-2" style={{ color: "var(--muted-foreground)" }}>LOGO</label>
-            <div className="flex items-center gap-4">
-              <img src={assetUrl(draftBrand.logo)} alt="Logo" className="w-16 h-16 rounded-2xl object-cover shrink-0" style={{ background: "var(--secondary)" }} />
-              <div className="flex flex-col gap-2">
-                <input ref={logoRef} type="file" accept="image/*" className="hidden"
-                  onChange={async e => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const imgErr = validateImageFile(file);
-                    if (imgErr) { showToast(imgErr, false); e.target.value = ""; return; }
-                    try {
-                      const dataUrl = await compressImage(file, 512, 0.82);
-                      setDraftBrand(b => ({ ...b, logo: dataUrl }));
-                    } catch {
-                      showToast("Gagal membaca gambar", false);
-                    }
-                    e.target.value = "";
-                  }} />
-                <button onClick={() => logoRef.current?.click()} className="px-3 py-2 rounded-xl text-xs font-semibold text-white" style={{ background: "var(--foreground)" }}>
-                  Unggah Logo
-                </button>
-                <button onClick={() => setDraftBrand(b => ({ ...b, logo: defaultSettings.brand.logo }))}
-                  className="px-3 py-2 rounded-xl text-xs font-semibold" style={{ background: "var(--secondary)" }}>
-                  Reset Logo
-                </button>
-              </div>
-            </div>
-          </div>
+          <div className="text-xs mb-5" style={{ color: "var(--muted-foreground)" }}>Ubah nama dan deskripsi aplikasi serta teks loading screen.</div>
 
           <div className="mb-4">
             <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>NAMA APLIKASI</label>

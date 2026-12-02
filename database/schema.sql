@@ -80,8 +80,7 @@ CREATE TABLE store_stocks (
 );
 
 -- ----------------------------------------------------------------------------
--- EMPLOYEES (karyawan; PIN disimpan plain-text untuk prototype saja)
---   === PENTING: untuk produksi, ganti dengan hash (bcrypt) ===
+-- EMPLOYEES (karyawan; login produksi menggunakan Supabase Auth)
 -- ----------------------------------------------------------------------------
 CREATE TABLE employees (
     id          TEXT PRIMARY KEY,

@@ -1,7 +1,7 @@
 import { supabase } from "./supabase";
 
 /* ------------------------------------------------------------------ */
-/* Audit log — catatan aktivitas penting (login, transaksi, PIN, dll.) */
+/* Audit log — catatan aktivitas penting (login, transaksi, dll.) */
 /* ------------------------------------------------------------------ */
 
 interface AuditActor {

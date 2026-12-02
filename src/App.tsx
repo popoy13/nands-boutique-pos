@@ -96,6 +96,8 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
   const [authReady, setAuthReady] = useState(false);
   const [authSession, setAuthSession] = useState<Session | null>(null);
   const [authNotice, setAuthNotice] = useState("");
+  const [sessionVersionsReady, setSessionVersionsReady] = useState(false);
+  const freshLoginRef = useRef(false);
   const {
     ready,
     products, setProducts,
@@ -135,11 +137,19 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
   useEffect(() => {
     let active = true;
     let receivedAuthEvent = false;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       receivedAuthEvent = true;
       setAuthSession(session);
       setAuthReady(true);
-      if (!session) setCurrentUser(null);
+      if (event === "SIGNED_IN") {
+        freshLoginRef.current = true;
+        setSessionVersionsReady(false);
+      }
+      if (!session) {
+        freshLoginRef.current = false;
+        setSessionVersionsReady(false);
+        setCurrentUser(null);
+      }
     });
 
     void supabase.auth.getSession().then(({ data, error }) => {
@@ -249,6 +259,7 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
       setCurrentUser(null);
       return;
     }
+    if (!sessionVersionsReady) return;
     if (!ready) return;
     const fresh = employees.find(e => e.authUserId === authSession.user.id);
     if (!fresh || fresh.status !== "active") {
@@ -260,23 +271,29 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     }
     setAuthNotice("");
     setCurrentUser(fresh);
-    setLocalSessionVersion(fresh.id, sessionVersions[fresh.id] ?? 0);
+    if (freshLoginRef.current) {
+      setLocalSessionVersion(fresh.id, sessionVersions[fresh.id] ?? 0);
+      freshLoginRef.current = false;
+    }
     setActiveStore(fresh.role === "admin" || fresh.role === "manager" || fresh.role === "manager_operasional"
       ? loadSavedActiveStore(fresh)
       : fresh.storeId);
-  }, [authReady, authSession, ready, employees, sessionVersions]);
+  }, [authReady, authSession, ready, employees, sessionVersionsReady, sessionVersions]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !authSession) return;
     let cancelled = false;
     const load = async () => {
       const versions = await loadSessionVersions();
-      if (!cancelled) setSessionVersions(versions);
+      if (!cancelled) {
+        setSessionVersions(versions);
+        setSessionVersionsReady(true);
+      }
     };
     void load();
     const timer = setInterval(() => void load(), 30000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [ready]);
+  }, [ready, authSession]);
 
   useEffect(() => {
     if (!ready || !currentUser) return;

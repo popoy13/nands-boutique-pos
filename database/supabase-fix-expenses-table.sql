@@ -24,15 +24,16 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE INDEX IF NOT EXISTS idx_expenses_store  ON expenses(store_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_date   ON expenses(expense_date);
 
--- 3) ROW LEVEL SECURITY - selaras dengan tabel lain (akses penuh anon & auth)
+-- 3) ROW LEVEL SECURITY - tutup akses publik; jalankan release-security.sql
+--    setelah skrip ini untuk membuat kebijakan berbasis akun dan role.
 ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE expenses FROM anon;
 
 DO $$
 BEGIN
   DROP POLICY IF EXISTS p_all_anon ON expenses;
-  CREATE POLICY p_all_anon ON expenses FOR ALL TO anon USING (true) WITH CHECK (true);
   DROP POLICY IF EXISTS p_all_auth ON expenses;
-  CREATE POLICY p_all_auth ON expenses FOR ALL TO authenticated USING (true) WITH CHECK (true);
+  DROP POLICY IF EXISTS active_employee_access ON expenses;
 END $$;
 
 -- 4) REALTIME - daftarkan ke publikasi (agar bertambah/berubah/terhapus langsung tampil)

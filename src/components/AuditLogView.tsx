@@ -13,7 +13,7 @@ interface AuditRow {
 
 const ACTION_LABELS: Record<string, string> = {
   login: "Login",
-  login_failed: "PIN salah",
+  login_failed: "Login gagal",
   logout: "Logout",
   logout_idle: "Logout otomatis",
   session_revoked: "Sesi dicabut",
@@ -78,7 +78,7 @@ export default function AuditLogView({ currentUser }: { currentUser?: { id: stri
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: "#7c3aed" }}>HANYA ADMIN</span>
         </div>
         <div className="text-xs mb-3" style={{ color: "var(--muted-foreground)" }}>
-          Jejak login, perubahan PIN, dan aksi sensitif lainnya. Data hanya tercatat bila tabel <code>audit_log</code> sudah dibuat (lihat <code>supabase/migrations</code>).
+          Jejak login dan aksi sensitif lainnya. Data hanya tercatat bila tabel <code>audit_log</code> sudah dibuat (lihat <code>supabase/migrations</code>).
         </div>
         <div className="flex items-center gap-2">
           <input

@@ -161,7 +161,7 @@ export default function Sidebar({ activeTab, activeStore, setActiveStore, stores
               <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
             </div>
             <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Keluar aplikasi?</div>
-            <div style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.5, marginBottom: 16 }}>Anda akan keluar dari sesi {currentUser.name}. Sesi bisa dimulai ulang dengan PIN yang sama nanti.</div>
+            <div style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.5, marginBottom: 16 }}>Anda akan keluar dari sesi {currentUser.name}. Anda bisa masuk kembali dengan email dan password.</div>
             <div className="flex gap-2.5">
               <button onClick={() => setConfirming(false)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all"
                 style={{ background: "var(--muted)", color: "var(--foreground)" }}>Batal</button>

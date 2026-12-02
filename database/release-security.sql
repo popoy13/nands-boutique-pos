@@ -129,6 +129,112 @@ as $$
   select coalesce(public.current_employee_role() in ('admin', 'manager', 'manager_operasional'), false);
 $$;
 
+create or replace function public.has_role_permission(menu_name text, action_name text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, auth
+as $$
+declare
+  role_name text := public.current_employee_role();
+  role_config jsonb;
+  role_menus jsonb;
+  role_permissions jsonb;
+  role_actions jsonb;
+begin
+  if role_name is null then
+    return false;
+  end if;
+
+  select value -> role_name into role_config
+  from public.app_settings
+  where key = 'roles'
+  limit 1;
+
+  if role_config is not null then
+    role_menus := role_config -> 'menus';
+    if role_menus is null or jsonb_typeof(role_menus) <> 'array' or not (role_menus ? menu_name) then
+      return false;
+    end if;
+
+    role_permissions := role_config -> 'permissions';
+    if jsonb_typeof(role_permissions) = 'object' and role_permissions <> '{}'::jsonb then
+      role_actions := role_permissions -> menu_name;
+      return coalesce(jsonb_typeof(role_actions) = 'array' and role_actions ? action_name, false);
+    end if;
+
+    if role_name not in ('admin', 'manager', 'manager_operasional', 'kasir', 'staff') then
+      return true;
+    end if;
+  end if;
+
+  if role_name = 'admin' then
+    return true;
+  end if;
+  if role_name in ('manager', 'manager_operasional') then
+    if menu_name in ('history', 'product', 'employee', 'settings', 'expense', 'deposit') then
+      return true;
+    end if;
+    if menu_name in ('attendance', 'attendanceHistory') then
+      return action_name = 'view_all';
+    end if;
+    return menu_name = 'chat' and action_name = 'delete_for_me';
+  end if;
+  if role_name = 'kasir' then
+    return (menu_name = 'history' and action_name = 'print')
+      or (menu_name = 'chat' and action_name = 'delete_for_me');
+  end if;
+  if role_name = 'staff' then
+    return menu_name = 'chat' and action_name = 'delete_for_me';
+  end if;
+
+  return false;
+end;
+$$;
+
+create or replace function public.has_role_menu(menu_name text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, auth
+as $$
+declare
+  role_name text := public.current_employee_role();
+  role_menus jsonb;
+begin
+  if role_name is null then
+    return false;
+  end if;
+
+  select value -> role_name -> 'menus' into role_menus
+  from public.app_settings
+  where key = 'roles'
+  limit 1;
+
+  if role_menus is not null then
+    return jsonb_typeof(role_menus) = 'array' and role_menus ? menu_name;
+  end if;
+
+  if role_name = 'admin' then
+    return true;
+  end if;
+  if role_name in ('manager', 'manager_operasional') then
+    return menu_name in ('pos', 'history', 'chat', 'expense', 'deposit', 'report', 'inventory',
+      'employee', 'product', 'attendance', 'attendanceHistory', 'settings');
+  end if;
+  if role_name = 'kasir' then
+    return menu_name in ('pos', 'history', 'chat', 'expense', 'deposit', 'report', 'inventory',
+      'attendance', 'attendanceHistory');
+  end if;
+  if role_name = 'staff' then
+    return menu_name in ('inventory', 'chat', 'attendance', 'attendanceHistory');
+  end if;
+  return false;
+end;
+$$;
+
 create or replace function public.protect_employee_admin_fields()
 returns trigger
 language plpgsql
@@ -244,6 +350,8 @@ revoke all on function public.current_employee_id() from public, anon;
 revoke all on function public.current_employee_role() from public, anon;
 revoke all on function public.is_active_employee() from public, anon;
 revoke all on function public.is_employee_manager() from public, anon;
+revoke all on function public.has_role_permission(text, text) from public, anon;
+revoke all on function public.has_role_menu(text) from public, anon;
 revoke all on function public.protect_employee_admin_fields() from public, anon, authenticated;
 revoke all on function public.has_chat_access() from public, anon;
 revoke all on function public.has_chat_permission(text) from public, anon;
@@ -251,6 +359,8 @@ grant execute on function public.current_employee_id() to authenticated;
 grant execute on function public.current_employee_role() to authenticated;
 grant execute on function public.is_active_employee() to authenticated;
 grant execute on function public.is_employee_manager() to authenticated;
+grant execute on function public.has_role_permission(text, text) to authenticated;
+grant execute on function public.has_role_menu(text) to authenticated;
 grant execute on function public.has_chat_access() to authenticated;
 grant execute on function public.has_chat_permission(text) to authenticated;
 
@@ -299,6 +409,158 @@ create policy employees_manage on public.employees
   using (public.is_employee_manager())
   with check (public.is_employee_manager());
 
+drop policy if exists active_employee_access on public.stores;
+drop policy if exists stores_read_active on public.stores;
+drop policy if exists stores_insert_permitted on public.stores;
+drop policy if exists stores_update_permitted on public.stores;
+drop policy if exists stores_delete_permitted on public.stores;
+create policy stores_read_active on public.stores
+  for select to authenticated using (public.is_active_employee());
+create policy stores_insert_permitted on public.stores
+  for insert to authenticated with check (public.has_role_permission('store', 'add'));
+create policy stores_update_permitted on public.stores
+  for update to authenticated using (public.has_role_permission('store', 'edit'))
+  with check (public.has_role_permission('store', 'edit'));
+create policy stores_delete_permitted on public.stores
+  for delete to authenticated using (public.has_role_permission('store', 'delete'));
+
+drop policy if exists active_employee_access on public.categories;
+drop policy if exists categories_read_active on public.categories;
+drop policy if exists categories_insert_permitted on public.categories;
+drop policy if exists categories_update_permitted on public.categories;
+drop policy if exists categories_delete_permitted on public.categories;
+create policy categories_read_active on public.categories
+  for select to authenticated using (public.is_active_employee());
+create policy categories_insert_permitted on public.categories
+  for insert to authenticated with check (public.has_role_permission('product', 'category'));
+create policy categories_update_permitted on public.categories
+  for update to authenticated using (public.has_role_permission('product', 'category'))
+  with check (public.has_role_permission('product', 'category'));
+create policy categories_delete_permitted on public.categories
+  for delete to authenticated using (public.has_role_permission('product', 'category'));
+
+drop policy if exists active_employee_access on public.products;
+drop policy if exists products_read_active on public.products;
+drop policy if exists products_insert_permitted on public.products;
+drop policy if exists products_update_permitted on public.products;
+drop policy if exists products_delete_permitted on public.products;
+create policy products_read_active on public.products
+  for select to authenticated using (public.is_active_employee());
+create policy products_insert_permitted on public.products
+  for insert to authenticated with check (public.has_role_permission('product', 'add'));
+create policy products_update_permitted on public.products
+  for update to authenticated using (public.has_role_permission('product', 'edit'))
+  with check (public.has_role_permission('product', 'edit'));
+create policy products_delete_permitted on public.products
+  for delete to authenticated using (public.has_role_permission('product', 'delete'));
+
+drop policy if exists active_employee_access on public.product_variants;
+drop policy if exists product_variants_read_active on public.product_variants;
+drop policy if exists product_variants_insert_permitted on public.product_variants;
+drop policy if exists product_variants_update_permitted on public.product_variants;
+drop policy if exists product_variants_delete_permitted on public.product_variants;
+create policy product_variants_read_active on public.product_variants
+  for select to authenticated using (public.is_active_employee());
+create policy product_variants_insert_permitted on public.product_variants
+  for insert to authenticated
+  with check (public.has_role_permission('product', 'add') or public.has_role_permission('product', 'edit'));
+create policy product_variants_update_permitted on public.product_variants
+  for update to authenticated using (public.has_role_permission('product', 'edit'))
+  with check (public.has_role_permission('product', 'edit'));
+create policy product_variants_delete_permitted on public.product_variants
+  for delete to authenticated using (public.has_role_permission('product', 'delete'));
+
+drop policy if exists active_employee_access on public.store_stocks;
+drop policy if exists store_stocks_read_active on public.store_stocks;
+drop policy if exists store_stocks_insert_permitted on public.store_stocks;
+drop policy if exists store_stocks_update_permitted on public.store_stocks;
+drop policy if exists store_stocks_delete_permitted on public.store_stocks;
+create policy store_stocks_read_active on public.store_stocks
+  for select to authenticated using (public.is_active_employee());
+create policy store_stocks_insert_permitted on public.store_stocks
+  for insert to authenticated with check (public.has_role_permission('product', 'edit'));
+create policy store_stocks_update_permitted on public.store_stocks
+  for update to authenticated using (public.has_role_permission('product', 'edit'))
+  with check (public.has_role_permission('product', 'edit'));
+create policy store_stocks_delete_permitted on public.store_stocks
+  for delete to authenticated using (public.has_role_permission('product', 'delete'));
+
+drop policy if exists active_employee_access on public.members;
+drop policy if exists members_read_active on public.members;
+drop policy if exists members_insert_permitted on public.members;
+drop policy if exists members_update_permitted on public.members;
+drop policy if exists members_delete_permitted on public.members;
+create policy members_read_active on public.members
+  for select to authenticated using (public.is_active_employee());
+create policy members_insert_permitted on public.members
+  for insert to authenticated with check (public.has_role_permission('member', 'add'));
+create policy members_update_permitted on public.members
+  for update to authenticated using (public.has_role_permission('member', 'edit'))
+  with check (public.has_role_permission('member', 'edit'));
+create policy members_delete_permitted on public.members
+  for delete to authenticated using (public.has_role_permission('member', 'delete'));
+
+drop policy if exists active_employee_access on public.discounts;
+drop policy if exists discounts_read_active on public.discounts;
+drop policy if exists discounts_insert_permitted on public.discounts;
+drop policy if exists discounts_update_permitted on public.discounts;
+drop policy if exists discounts_delete_permitted on public.discounts;
+create policy discounts_read_active on public.discounts
+  for select to authenticated using (public.is_active_employee());
+create policy discounts_insert_permitted on public.discounts
+  for insert to authenticated with check (public.has_role_permission('discount', 'add'));
+create policy discounts_update_permitted on public.discounts
+  for update to authenticated using (public.has_role_permission('discount', 'edit'))
+  with check (public.has_role_permission('discount', 'edit'));
+create policy discounts_delete_permitted on public.discounts
+  for delete to authenticated using (public.has_role_permission('discount', 'delete'));
+
+drop policy if exists active_employee_access on public.deleted_transactions;
+drop policy if exists deleted_transactions_read_active on public.deleted_transactions;
+drop policy if exists deleted_transactions_insert_permitted on public.deleted_transactions;
+drop policy if exists deleted_transactions_update_permitted on public.deleted_transactions;
+drop policy if exists deleted_transactions_delete_permitted on public.deleted_transactions;
+create policy deleted_transactions_read_active on public.deleted_transactions
+  for select to authenticated
+  using (public.is_active_employee() and public.has_role_permission('history', 'deleted'));
+create policy deleted_transactions_insert_permitted on public.deleted_transactions
+  for insert to authenticated with check (public.has_role_permission('history', 'delete'));
+create policy deleted_transactions_update_permitted on public.deleted_transactions
+  for update to authenticated using (public.has_role_permission('history', 'delete'))
+  with check (public.has_role_permission('history', 'delete'));
+create policy deleted_transactions_delete_permitted on public.deleted_transactions
+  for delete to authenticated using (public.has_role_permission('history', 'delete'));
+
+drop policy if exists active_employee_access on public.expenses;
+drop policy if exists expenses_read_active on public.expenses;
+drop policy if exists expenses_insert_permitted on public.expenses;
+drop policy if exists expenses_update_permitted on public.expenses;
+drop policy if exists expenses_delete_permitted on public.expenses;
+create policy expenses_read_active on public.expenses
+  for select to authenticated using (public.is_active_employee());
+create policy expenses_insert_permitted on public.expenses
+  for insert to authenticated with check (public.has_role_permission('expense', 'add'));
+create policy expenses_update_permitted on public.expenses
+  for update to authenticated using (public.has_role_permission('expense', 'edit'))
+  with check (public.has_role_permission('expense', 'edit'));
+create policy expenses_delete_permitted on public.expenses
+  for delete to authenticated using (public.has_role_permission('expense', 'delete'));
+
+drop policy if exists active_employee_access on public.cash_deposits;
+drop policy if exists cash_deposits_read_active on public.cash_deposits;
+drop policy if exists cash_deposits_insert_permitted on public.cash_deposits;
+drop policy if exists cash_deposits_update_permitted on public.cash_deposits;
+drop policy if exists cash_deposits_delete_permitted on public.cash_deposits;
+create policy cash_deposits_read_active on public.cash_deposits
+  for select to authenticated using (public.is_active_employee());
+create policy cash_deposits_insert_permitted on public.cash_deposits
+  for insert to authenticated with check (public.has_role_permission('deposit', 'add'));
+create policy cash_deposits_update_permitted on public.cash_deposits
+  for update to authenticated using (public.has_role_permission('deposit', 'edit'))
+  with check (public.has_role_permission('deposit', 'edit'));
+create policy cash_deposits_delete_permitted on public.cash_deposits
+  for delete to authenticated using (public.has_role_permission('deposit', 'delete'));
+
 drop policy if exists active_employee_access on public.app_settings;
 drop policy if exists settings_read_active on public.app_settings;
 drop policy if exists settings_manage on public.app_settings;
@@ -318,14 +580,14 @@ create policy transactions_read_active on public.transactions
   for select to authenticated using (public.is_active_employee());
 create policy transactions_insert_self on public.transactions
   for insert to authenticated
-  with check (cashier_id = public.current_employee_id());
+  with check (cashier_id = public.current_employee_id() and public.has_role_menu('pos'));
 create policy transactions_manage on public.transactions
   for update to authenticated
-  using (public.is_employee_manager())
-  with check (public.is_employee_manager());
+  using (public.has_role_permission('history', 'delete'))
+  with check (public.has_role_permission('history', 'delete'));
 create policy transactions_delete_manage on public.transactions
   for delete to authenticated
-  using (public.is_employee_manager());
+  using (public.has_role_permission('history', 'delete'));
 
 drop policy if exists active_employee_access on public.attendance_records;
 drop policy if exists attendance_read_active on public.attendance_records;

@@ -16,7 +16,7 @@ import type {
   Kasbon,
 } from "./types"
 import type { AppSettings } from "./settings"
-import { defaultSettings } from "./settings"
+import { defaultSettings, normalizeBrandSettings } from "./settings"
 import { isoDay } from "../lib/dates"
 
 /* ---------------- helpers ---------------- */
@@ -448,7 +448,7 @@ export const settingsFromDB = (
     ...defaultSettings,
     printer: { ...defaultSettings.printer, ...printer },
     salarySlip: { ...defaultSettings.salarySlip, ...salarySlip },
-    brand: { ...defaultSettings.brand, ...brand },
+    brand: normalizeBrandSettings(brand),
     roles: {
       ...defaultSettings.roles,
       ...(obj.roles ?? {}),

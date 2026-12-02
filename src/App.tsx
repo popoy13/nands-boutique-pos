@@ -28,6 +28,7 @@ import { todayISO } from "./lib/dates";
 import { getTier } from "./data/members";
 import { defaultSettings, normalizeBrandSettings } from "./data/settings";
 import type { BrandSettings } from "./data/settings";
+import { assetUrl } from "./lib/assets";
 import { checkForAppUpdate, type AppUpdate } from "./lib/appUpdate";
 import { notifyUser, requestNotificationPermission } from "./lib/notifications";
 import { supabase } from "./lib/supabase";
@@ -77,6 +78,21 @@ function loadBrandCache(): BrandSettings {
     if (raw) return normalizeBrandSettings(JSON.parse(raw));
   } catch { /* ignore */ }
   return defaultSettings.brand;
+}
+
+function LoadingScreen({ brand }: { brand: BrandSettings }) {
+  return (
+    <div className="loading-screen" role="status" aria-label={brand.loadingDescription || "Memuat"}>
+      {brand.loadingImage && <img src={assetUrl(brand.loadingImage)} alt="" className="loading-screen__image" />}
+      <div className="loading-screen__name">{brand.name}</div>
+      <div className="loading-screen__description">{brand.loadingDescription}</div>
+      <div className="loading-screen__dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+    </div>
+  );
 }
 
 export default function App({ menu = "index" }: { menu?: string } = {}) {
@@ -592,14 +608,14 @@ const handleResetSalary = (): Promise<ResetResult> =>
     });
 
   if (!authReady || (authSession && !ready)) {
-    return <div className="h-full" aria-busy="true" />;
+    return <LoadingScreen brand={brandCache} />;
   }
 
   if (!authSession) {
     return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
   }
   if (!currentUser) {
-    return <div className="h-full" aria-busy="true" />;
+    return <LoadingScreen brand={brandCache} />;
   }
 
   const role = currentUser.role;

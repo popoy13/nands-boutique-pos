@@ -7,6 +7,7 @@ import type { AppSettings } from "../data/settings";
 import { getRoleLabel, getRoleColor, ensureRoles } from "../data/roles";
 import type { RoleConfig } from "../data/roles";
 import { recordAudit, bumpSessionVersion, loadSessionVersions } from "../lib/security";
+import { supabase } from "../lib/supabase";
 import { assetUrl } from "../lib/assets";
 import Pagination from "./Pagination";
 import SalaryView from "./SalaryView";
@@ -85,12 +86,16 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
   const [passwordVerify, setPasswordVerify] = useState(false);
   const [passwordInput, setPasswordInput] = useState("");
   const [passwordError, setPasswordError] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginPasswordConfirm, setLoginPasswordConfirm] = useState("");
+  const [saving, setSaving] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
 
   const roleConfigs = ensureRoles(roles);
   const roleOptions = Object.entries(roleConfigs).filter(([role]) => currentUser?.role === "admin" || role !== "admin");
+  const canManageLogin = currentUser?.role === "admin";
 
   const showToast = (msg: string, ok = true) => { setToastOk(ok); setToast(msg); setTimeout(() => setToast(""), 3000); };
 
@@ -131,9 +136,47 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
       showToast("Email sudah digunakan oleh karyawan lain", false);
       return;
     }
+    if (loginPassword && loginPassword.length < 8) {
+      showToast("Kata sandi login minimal 8 karakter", false);
+      return;
+    }
+    if (loginPassword && loginPassword !== loginPasswordConfirm) {
+      showToast("Konfirmasi kata sandi tidak cocok", false);
+      return;
+    }
     savingRef.current = true;
+    setSaving(true);
     try {
       const toSave: Employee = { ...editing, email };
+      const originalEmployee = employees.find(employee => employee.id === toSave.id);
+      const linkedEmailChanged = Boolean(
+        !isNew &&
+        originalEmployee?.authUserId &&
+        (originalEmployee.email ?? "").trim().toLowerCase() !== email
+      );
+      const needsLoginUpdate = currentUser?.role === "admin" &&
+        (Boolean(loginPassword) || (Boolean(toSave.authUserId) && linkedEmailChanged));
+
+      if (needsLoginUpdate) {
+        const { error } = await supabase.functions.invoke("manage-employee-login", {
+          body: { employeeId: toSave.id, email, password: loginPassword || undefined },
+        });
+        if (error) {
+          let message = error.message;
+          if ("context" in error && error.context instanceof Response) {
+            try {
+              const details: unknown = await error.context.clone().json();
+              if (details && typeof details === "object" && "error" in details && typeof details.error === "string") {
+                message = details.error;
+              }
+            } catch {
+              // Keep the Functions client message when the response is not JSON.
+            }
+          }
+          throw new Error(message);
+        }
+      }
+
       if (isNew) {
         onSave([...employees, toSave]);
       } else {
@@ -148,18 +191,34 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
       }
       setEditing(null);
       setIsNew(false);
+      setLoginPassword("");
+      setLoginPasswordConfirm("");
       showToast("Data karyawan disimpan");
       recordAudit(currentUser, isNew ? "employee_create" : "employee_update",
         `${toSave.name} (${toSave.role}, toko=${toSave.storeId})`);
+      if (needsLoginUpdate) {
+        recordAudit(
+          currentUser,
+          isNew || !originalEmployee?.authUserId ? "employee_login_create" : "employee_login_update",
+          `${toSave.name} (${email})`,
+        );
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? `Gagal menyimpan: ${error.message}` : "Gagal menyimpan data karyawan", false);
     } finally {
       savingRef.current = false;
+      setSaving(false);
     }
   };
 
   const handleDelete = (id: string) => {
     const target = employees.find(e => e.id === id);
     onSave(employees.filter(e => e.id !== id));
-    if (editing?.id === id) setEditing(null);
+    if (editing?.id === id) {
+      setEditing(null);
+      setLoginPassword("");
+      setLoginPasswordConfirm("");
+    }
     showToast("Karyawan dihapus");
     recordAudit(currentUser, "employee_delete", `${target?.name ?? id} (${target?.role ?? ""})`);
   };
@@ -289,7 +348,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
     <>
       <div className="px-5 py-4 border-b flex items-center justify-between shrink-0" style={{ borderColor: "var(--border)" }}>
         <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 14 }}>{isNew ? "Tambah Karyawan" : "Edit Karyawan"}</div>
-        <button onClick={() => setEditing(null)} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: "var(--muted)" }}>
+        <button onClick={() => { setEditing(null); setLoginPassword(""); setLoginPasswordConfirm(""); }} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: "var(--muted)" }}>
           <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
         </button>
       </div>
@@ -328,7 +387,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
           {[
             { label: "Nama Lengkap", key: "name", type: "text" },
             { label: "No. HP", key: "phone", type: "text" },
-            { label: "Email", key: "email", type: "email" },
+            { label: canManageLogin ? "Email / email login" : "Email", key: "email", type: "email" },
             { label: "Tanggal Bergabung", key: "joinDate", type: "date" },
             { label: "Gaji (Rp)", key: "salary", type: "number" },
           ].map(field => (
@@ -337,20 +396,58 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
               <input
                 type={field.type}
                 value={(editing as any)[field.key]}
-                disabled={field.key === "email" && Boolean(editing.authUserId)}
+                disabled={field.key === "email" && Boolean(editing.authUserId) && !canManageLogin}
                 onChange={e => setEditing(prev => prev ? { ...prev, [field.key]: field.type === "number" ? Number(e.target.value) : e.target.value } : null)}
                 className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
-                style={{ background: "var(--background)", border: "1.5px solid var(--border)", opacity: field.key === "email" && editing.authUserId ? 0.6 : 1 }}
+                style={{ background: "var(--background)", border: "1.5px solid var(--border)", opacity: field.key === "email" && editing.authUserId && !canManageLogin ? 0.6 : 1 }}
               />
               {field.key === "email" && (
                 <div className="text-[11px] mt-1" style={{ color: "var(--muted-foreground)" }}>
                   {editing.authUserId
-                    ? "Email akun tertaut hanya dapat diubah melalui Supabase Auth."
-                    : "Buat/invite akun karyawan di Supabase Auth dengan email yang sama."}
+                    ? canManageLogin
+                      ? "Email login akun tertaut dapat diubah oleh admin."
+                      : "Email login akun tertaut hanya dapat diubah oleh admin."
+                    : canManageLogin
+                      ? "Admin dapat membuat akun login dengan mengisi kata sandi di bawah."
+                      : "Email ini hanya untuk data karyawan; pembuatan akun login dilakukan admin."}
                 </div>
               )}
             </div>
           ))}
+
+          {canManageLogin && (
+            <div className="p-3 rounded-xl flex flex-col gap-2" style={{ background: "var(--secondary)", border: "1px solid var(--border)" }}>
+              <div className="text-xs font-semibold">Akun login</div>
+              <div className="text-[11px]" style={{ color: "var(--muted-foreground)" }}>
+                {editing.authUserId
+                  ? "Kata sandi lama tidak ditampilkan. Kosongkan untuk mempertahankan kata sandi saat ini."
+                  : "Isi kata sandi untuk membuat akun login; kosongkan bila akun akan dibuat nanti."}
+              </div>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={loginPassword}
+                onChange={e => setLoginPassword(e.target.value)}
+                placeholder={editing.authUserId ? "Kata sandi baru (opsional)" : "Kata sandi awal (opsional)"}
+                className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
+                style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
+              />
+              {loginPassword && (
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={loginPasswordConfirm}
+                  onChange={e => setLoginPasswordConfirm(e.target.value)}
+                  placeholder="Ulangi kata sandi baru"
+                  className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
+                  style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
+                />
+              )}
+              {loginPassword && loginPassword.length < 8 && (
+                <div className="text-[11px]" style={{ color: "#b91c1c" }}>Minimal 8 karakter.</div>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={{ color: "var(--muted-foreground)" }}>Jabatan</label>
@@ -398,14 +495,14 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
       <div className="px-5 py-4 border-t shrink-0" style={{ borderColor: "var(--border)" }}>
         <button
           onClick={handleSaveEmployee}
-          disabled={!editing.name.trim()}
+          disabled={!editing.name.trim() || saving}
           className="w-full py-3 rounded-xl text-sm font-semibold transition-all"
           style={{
-            background: editing.name.trim() ? "var(--foreground)" : "var(--muted)",
-            color: editing.name.trim() ? "white" : "var(--muted-foreground)",
+            background: editing.name.trim() && !saving ? "var(--foreground)" : "var(--muted)",
+            color: editing.name.trim() && !saving ? "white" : "var(--muted-foreground)",
           }}
         >
-          Simpan Karyawan
+          {saving ? "Menyimpan..." : "Simpan Karyawan"}
         </button>
       </div>
     </>
@@ -526,7 +623,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
               )}
               {canAdd && (
                 <button
-                  onClick={() => { setEditing(emptyEmployee()); setIsNew(true); setPasswordVerify(false); setPasswordInput(""); }}
+                  onClick={() => { setEditing(emptyEmployee()); setIsNew(true); setPasswordVerify(false); setPasswordInput(""); setLoginPassword(""); setLoginPasswordConfirm(""); }}
                   className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-white transition-all"
                   style={{ background: "var(--accent)", boxShadow: "0 4px 12px rgba(124,58,237,0.25)" }}>
                   <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
@@ -615,7 +712,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
                       </svg>
                     </button>
                     <button
-                      onClick={() => { setEditing({ ...emp }); setIsNew(false); setPasswordVerify(false); setPasswordInput(""); }}
+                      onClick={() => { setEditing({ ...emp }); setIsNew(false); setPasswordVerify(false); setPasswordInput(""); setLoginPassword(""); setLoginPasswordConfirm(""); }}
                       className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
                       style={{ background: "var(--secondary)" }}
                     >
@@ -664,7 +761,7 @@ export default function EmployeeView({ employees, stores, onSave, canEdit = true
 
       {/* Edit Panel - mobile */}
       {editBody && (
-        <div className="fixed inset-0 z-40 lg:hidden" onClick={() => setEditing(null)} style={{ background: "rgba(0,0,0,0.5)" }}>
+        <div className="fixed inset-0 z-40 lg:hidden" onClick={() => { setEditing(null); setLoginPassword(""); setLoginPasswordConfirm(""); }} style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="absolute bottom-0 left-0 right-0 rounded-t-3xl overflow-hidden flex flex-col" style={{ background: "var(--card)", boxShadow: "0 -8px 30px rgba(0,0,0,0.18)" }} onClick={e => e.stopPropagation()}>
             <div className="w-10 h-1 rounded-full mx-auto mt-2.5 shrink-0" style={{ background: "var(--border)" }} />
             <div className="flex flex-col max-h-[88vh] overflow-y-auto">{editBody}</div>

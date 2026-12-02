@@ -20,6 +20,8 @@ const ACTION_LABELS: Record<string, string> = {
   session_revoked_by_admin: "Sesi dicabut admin",
   employee_create: "Tambah karyawan",
   employee_update: "Ubah karyawan",
+  employee_login_create: "Buat akun login karyawan",
+  employee_login_update: "Ubah kredensial login karyawan",
   employee_delete: "Hapus karyawan",
   employee_status: "Ubah status",
   product_create: "Tambah produk",
@@ -44,21 +46,36 @@ const fmtDt = (iso: string) => {
 export default function AuditLogView({ currentUser }: { currentUser?: { id: string; role: string } | null }) {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     void (async () => {
-      const { data, error } = await supabase
-        .from("audit_log")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(120);
-      if (cancelled) return;
-      setRows((error ? [] : (data as AuditRow[] | null ?? [])));
-      setLoading(false);
+      try {
+        const { data, error } = await supabase
+          .from("audit_log")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(120);
+        if (error) throw error;
+        if (cancelled) return;
+        setRows(data as AuditRow[] | null ?? []);
+      } catch (error) {
+        if (cancelled) return;
+        setRows([]);
+        const message = error instanceof Error
+          ? error.message
+          : error && typeof error === "object" && "message" in error && typeof error.message === "string"
+            ? error.message
+            : "Tidak dapat memuat catatan keamanan.";
+        setLoadError(message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     })();
     return () => { cancelled = true; };
   }, [reloadKey]);
@@ -102,9 +119,13 @@ export default function AuditLogView({ currentUser }: { currentUser?: { id: stri
       <div className="px-5 pb-5" style={{ borderTop: "1.5px solid var(--border)", paddingTop: 12 }}>
         {loading ? (
           <div className="text-xs py-4" style={{ color: "var(--muted-foreground)" }}>Memuat catatan keamanan...</div>
+        ) : loadError ? (
+          <div className="text-xs py-4" style={{ color: "#b91c1c" }}>
+            Gagal memuat catatan keamanan: {loadError}. Pastikan migrasi <code>audit_log</code> sudah dijalankan dan akun memiliki akses admin.
+          </div>
         ) : filtered.length === 0 ? (
           <div className="text-xs py-4" style={{ color: "var(--muted-foreground)" }}>
-            {rows.length === 0 ? "Belum ada catatan. Jalankan SQL migrasi audit_log untuk mulai merekam." : "Tidak ada hasil yang cocok."}
+            {rows.length === 0 ? "Belum ada catatan aktivitas. Aktivitas baru akan direkam setelah migrasi audit_log dijalankan." : "Tidak ada hasil yang cocok."}
           </div>
         ) : (
           <div className="flex flex-col gap-1.5 max-h-[360px] overflow-y-auto pr-1">

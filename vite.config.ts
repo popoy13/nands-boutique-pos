@@ -209,6 +209,11 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
           injectTo: 'head',
         })
         tags.push(
+          { tag: 'meta', attrs: { name: 'theme-color', content: '#7c3aed' }, injectTo: 'head' },
+          { tag: 'meta', attrs: { name: 'apple-mobile-web-app-capable', content: 'yes' }, injectTo: 'head' },
+          { tag: 'meta', attrs: { name: 'apple-mobile-web-app-title', content: 'NANDS POS' }, injectTo: 'head' },
+        )
+        tags.push(
           { tag: 'link', attrs: { rel: 'preconnect', href: 'https://tbvutqehssdwyqescteb.supabase.co' }, injectTo: 'head' },
           { tag: 'link', attrs: { rel: 'dns-prefetch', href: 'https://tbvutqehssdwyqescteb.supabase.co' }, injectTo: 'head' },
         )

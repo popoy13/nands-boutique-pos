@@ -38,6 +38,47 @@ jobs:
       - run: ./gradlew assembleDebug
         working-directory: android
       - run: mkdir -p dist/downloads && cp android/app/build/outputs/apk/debug/app-debug.apk dist/downloads/nands-boutique-pos.apk
+      - name: Configure Android release signing
+        id: android-signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          values=("$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD")
+          configured=0
+          present=0
+          for value in "${values[@]}"; do
+            if [ -n "$value" ]; then present=$((present + 1)); fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Android signing secrets are not configured; skipping signed release artifacts."
+            exit 0
+          fi
+          if [ "$present" -ne 4 ]; then
+            echo "::error::Set all four Android signing secrets before building the signed release."
+            exit 1
+          fi
+          keystore_path="$RUNNER_TEMP/nands-boutique-upload.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          echo "ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Build signed Android release
+        if: steps.android-signing.outputs.configured == 'true'
+        run: ./gradlew assembleRelease bundleRelease
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Publish signed Android artifacts
+        if: steps.android-signing.outputs.configured == 'true'
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk dist/downloads/nands-boutique-pos-release.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab dist/downloads/nands-boutique-pos-release.aab
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,11 +1,10 @@
 ﻿import { useState, useMemo, useRef, useEffect } from "react";
 import type { ChangeEvent } from "react";
 import JsBarcode from "jsbarcode";
-import type { Product, ProductVariant, Size } from "../data/types";
+import type { Product, ProductVariant, Size, Employee } from "../data/types";
 import { exportProductsCsv, parseProductsCsv } from "../data/csvProducts";
 import { compressImage } from "../lib/compressImage";
 import { validateImageFile } from "../lib/imageFile";
-import { verifyPin } from "../lib/auth";
 import { recordAudit } from "../lib/security";
 import Pagination from "./Pagination";
 import EmptyState from "./EmptyState";
@@ -33,7 +32,8 @@ interface Props {
   canAdd?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
-  currentUser?: { id: string; pin: string } | null;
+  currentUser?: Employee | null;
+  verifyPassword: (password: string) => Promise<void>;
 }
 
 const DEFAULT_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
@@ -231,7 +231,7 @@ function BulkActionModal({ action, stores, categories, count, onApply, onClose }
   );
 }
 
-export default function ProductManagement({ products, stores, categories, onUpdateCategories, sizes, onUpdateSizes, onSave, canExport = true, canImport = true, canBulk = true, canCategory = true, canSize, canAdd = true, canEdit = true, canDelete = true, currentUser }: Props) {
+export default function ProductManagement({ products, stores, categories, onUpdateCategories, sizes, onUpdateSizes, onSave, canExport = true, canImport = true, canBulk = true, canCategory = true, canSize, canAdd = true, canEdit = true, canDelete = true, currentUser, verifyPassword }: Props) {
   const [search, setSearch] = useState("");
   const [filterCat, setFilterCat] = useState("Semua");
   const [editing, setEditing] = useState<Product | null>(null);
@@ -252,9 +252,9 @@ export default function ProductManagement({ products, stores, categories, onUpda
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkModal, setBulkModal] = useState<null | "price" | "category" | "stock">(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
-  const [bulkPinVerify, setBulkPinVerify] = useState(false);
-  const [bulkPinInput, setBulkPinInput] = useState("");
-  const [bulkPinError, setBulkPinError] = useState("");
+  const [bulkPasswordVerify, setBulkPasswordVerify] = useState(false);
+  const [bulkPasswordInput, setBulkPasswordInput] = useState("");
+  const [bulkPasswordError, setBulkPasswordError] = useState("");
   const [catModal, setCatModal] = useState(false);
   const [newCatName, setNewCatName] = useState("");
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
@@ -471,35 +471,24 @@ export default function ProductManagement({ products, stores, categories, onUpda
   };
 
   const handleBulkDelete = () => {
-    if (!currentUser) {
-      onSave(products.filter(p => !selected.has(p.id)));
-      showToast(`${selected.size} produk dihapus`);
-      setConfirmBulkDelete(false);
-      exitBulk();
-      setBulkPinVerify(false);
-      setBulkPinInput("");
-      return;
-    }
-    setBulkPinError("");
-    setBulkPinInput("");
-    setBulkPinVerify(true);
+    setBulkPasswordError("");
+    setBulkPasswordInput("");
+    setBulkPasswordVerify(true);
   };
 
-  const submitBulkPinDelete = async () => {
-    if (!confirmBulkDelete || !bulkPinInput || !currentUser) return;
-    const pinOk = /^[a-f0-9]{64}$/i.test(currentUser.pin) || currentUser.pin.startsWith("pbkdf2$")
-      ? await verifyPin(bulkPinInput, currentUser.pin)
-      : bulkPinInput === currentUser.pin;
-    if (pinOk) {
+  const submitBulkPasswordDelete = async () => {
+    if (!confirmBulkDelete || !bulkPasswordInput) return;
+    try {
+      await verifyPassword(bulkPasswordInput);
       onSave(products.filter(p => !selected.has(p.id)));
       showToast(`${selected.size} produk dihapus`);
       setConfirmBulkDelete(false);
-      setBulkPinVerify(false);
-      setBulkPinInput("");
+      setBulkPasswordVerify(false);
+      setBulkPasswordInput("");
       exitBulk();
-    } else {
-      setBulkPinError("PIN Anda salah");
-      setBulkPinInput("");
+    } catch (error) {
+      setBulkPasswordError(error instanceof Error ? error.message : "Verifikasi kata sandi gagal.");
+      setBulkPasswordInput("");
     }
   };
 
@@ -936,11 +925,11 @@ export default function ProductManagement({ products, stores, categories, onUpda
           onClose={() => setBulkModal(null)} />
       )}
 
-      {confirmBulkDelete && !bulkPinVerify && selected.size > 0 && (
+      {confirmBulkDelete && !bulkPasswordVerify && selected.size > 0 && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="w-80 max-w-[90vw] rounded-2xl p-6 my-auto" style={{ background: "var(--card)" }}>
             <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Hapus {selected.size} Produk?</div>
-            <div className="text-sm mb-5" style={{ color: "var(--muted-foreground)" }}>Anda akan menghapus {selected.size} produk beserta seluruh variannya. Konfirmasi PIN Anda untuk melanjutkan.</div>
+            <div className="text-sm mb-5" style={{ color: "var(--muted-foreground)" }}>Anda akan menghapus {selected.size} produk beserta seluruh variannya. Masukkan kata sandi akun untuk melanjutkan.</div>
             <div className="flex gap-2">
               <button onClick={() => setConfirmBulkDelete(false)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Tidak</button>
               <button onClick={handleBulkDelete} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: "#ef4444" }}>Ya</button>
@@ -949,26 +938,24 @@ export default function ProductManagement({ products, stores, categories, onUpda
         </div>
       )}
 
-      {bulkPinVerify && confirmBulkDelete && selected.size > 0 && (
+      {bulkPasswordVerify && confirmBulkDelete && selected.size > 0 && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: "rgba(0,0,0,0.5)" }}>
           <div className="w-80 max-w-[90vw] rounded-2xl p-6 my-auto" style={{ background: "var(--card)" }}>
-            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi PIN</div>
-            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan PIN Anda untuk menghapus {selected.size} produk.</div>
-            {bulkPinError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{bulkPinError}</div>}
+            <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }} className="mb-2">Konfirmasi Kata Sandi</div>
+            <div className="text-sm mb-4" style={{ color: "var(--muted-foreground)" }}>Masukkan kata sandi akun untuk menghapus {selected.size} produk.</div>
+            {bulkPasswordError && <div className="text-sm mb-3 px-3 py-2 rounded-lg" style={{ background: "#fef2f2", color: "#ef4444" }}>{bulkPasswordError}</div>}
             <input
               type="password"
-              inputMode="numeric"
-              maxLength={4}
-              value={bulkPinInput}
-              onChange={e => { setBulkPinInput(e.target.value.replace(/\D/g, "")); setBulkPinError(""); }}
-              onKeyDown={e => { if (e.key === "Enter" && bulkPinInput.length === 4) void submitBulkPinDelete(); }}
+              value={bulkPasswordInput}
+              onChange={e => { setBulkPasswordInput(e.target.value); setBulkPasswordError(""); }}
+              onKeyDown={e => { if (e.key === "Enter" && bulkPasswordInput) void submitBulkPasswordDelete(); }}
               autoFocus
-              className="w-full text-center text-xl px-3 py-3 rounded-xl mb-4 outline-none"
-              style={{ background: "var(--background)", border: "1.5px solid var(--border)", fontFamily: "'JetBrains Mono', monospace" }}
+              className="w-full px-3 py-3 rounded-xl mb-4 outline-none"
+              style={{ background: "var(--background)", border: "1.5px solid var(--border)" }}
             />
             <div className="flex gap-2">
-              <button onClick={() => { setBulkPinVerify(false); setBulkPinInput(""); setBulkPinError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
-              <button onClick={() => void submitBulkPinDelete()} disabled={bulkPinInput.length !== 4} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: bulkPinInput.length === 4 ? "#ef4444" : "#d1d5db" }}>Hapus</button>
+              <button onClick={() => { setBulkPasswordVerify(false); setBulkPasswordInput(""); setBulkPasswordError(""); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: "var(--background)", border: "1px solid var(--border)" }}>Batal</button>
+              <button onClick={() => void submitBulkPasswordDelete()} disabled={!bulkPasswordInput} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white" style={{ background: bulkPasswordInput ? "#ef4444" : "#d1d5db" }}>Hapus</button>
             </div>
           </div>
         </div>

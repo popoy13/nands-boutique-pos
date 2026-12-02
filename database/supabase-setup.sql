@@ -80,8 +80,7 @@ CREATE TABLE store_stocks (
 );
 
 -- ----------------------------------------------------------------------------
--- EMPLOYEES (karyawan; PIN disimpan plain-text untuk prototype saja)
---   === PENTING: untuk produksi, ganti dengan hash (bcrypt) ===
+-- EMPLOYEES (karyawan; login menggunakan Supabase Auth)
 -- ----------------------------------------------------------------------------
 CREATE TABLE employees (
     id          TEXT PRIMARY KEY,
@@ -93,8 +92,7 @@ CREATE TABLE employees (
     email       TEXT NOT NULL DEFAULT '',
     join_date   DATE NOT NULL DEFAULT CURRENT_DATE,
     salary      NUMERIC(14,2) NOT NULL DEFAULT 0,
-    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
-    pin         TEXT NOT NULL
+    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive'))
 );
 
 -- ----------------------------------------------------------------------------
@@ -289,22 +287,21 @@ INSERT INTO products (id, name, brand, category_id, base_price, image) VALUES
     ('p12', 'Turtleneck Ribbed',       'NAND''S', 'c-sweater',329000, 'https://images.unsplash.com/photo-1614251055880-ee96e4803393?w=300&h=300&fit=crop&auto=format');
 
 -- ----------------------------------------------------------------------------
--- EMPLOYEES (PIN plain-text: KHUSUS PROTOTYPE saja)
--- Akun demo (PIN sudah di-hash PBKDF2): Admin Utama 0000 - Rina Marlina 1212 - Budi Santoso 2222
+-- EMPLOYEES (login menggunakan Supabase Auth)
 -- ----------------------------------------------------------------------------
-INSERT INTO employees (id, name, role, store_id, phone, email, join_date, salary, status, pin) VALUES
-    ('e0',  'Admin Utama',      'admin',               's1', '08100000000', 'admin@nandsboutique.id',  '2020-01-01', 15000000, 'active',   'pbkdf2$96965c578d099000$600000$861dc37b1505d7a40ac4e8ce913c0e857ea404637afbf206f1d0f95dd27da7e7'),
-    ('e1',  'Andi Prasetyo',    'manager',             's1', '08123456789', 'andi.p@nandsboutique.id', '2021-03-15', 8500000,  'active',   'pbkdf2$9014e90374496000$600000$38d9da8c43a8f3d910e706e860d8e88a87cd254f9b3b4543d74a9ce2b9898a0f'),
-    ('e1b', 'Rina Marlina',     'manager_operasional', 's1', '08134567891', 'rina.m@nandsboutique.id', '2021-05-20', 8000000,  'active',   'pbkdf2$87674703cbe26000$600000$e734612e80b8e4861c8f8c76d5f6d8db0c8eb9c2b55716308e33eb9270f59145'),
-    ('e2',  'Budi Santoso',     'kasir',               's1', '08234567890', 'budi.s@nandsboutique.id', '2022-01-10', 4800000,  'active',   'pbkdf2$7d587ed457b69800$600000$a7fb9af5ea0bc1ac61123c61c8a9fb7c6db3e75a898b17be64d7da17c7859667'),
-    ('e3',  'Citra Dewi',       'kasir',               's1', '08345678901', 'citra.d@nandsboutique.id', '2022-06-01', 4800000,  'active',   'pbkdf2$ae8dd4a96520f800$600000$a4364e0040792a84f5669071b0251353376729ad5454ad78a0cc00dfcec7c0b5'),
-    ('e4',  'Dian Rahayu',      'staff',               's1', '08456789012', 'dian.r@nandsboutique.id', '2023-02-20', 3500000,  'active',   'pbkdf2$500b1d07bdbd7000$600000$5f6cf3d20de1bd779fb81951b9a1d5e3fbc1825b105d8231b1732a53d0643112'),
-    ('e5',  'Eko Wijaya',       'manager',             's2', '08567890123', 'eko.w@nandsboutique.id',  '2021-07-05', 8500000,  'active',   'pbkdf2$00f965fcffa60800$600000$659855d998aa160b474f79aae74150a8daa101d17a4a99545e0dcf4038bc138a'),
-    ('e6',  'Fitri Handayani',  'kasir',               's2', '08678901234', 'fitri.h@nandsboutique.id','2022-09-15', 4800000,  'active',   'pbkdf2$dbce511678032800$600000$85b1101db7de3f6f35c0f5330aee75150c33d69d75c92806f483c0498a825bf7'),
-    ('e7',  'Galih Permana',    'staff',               's2', '08789012345', 'galih.p@nandsboutique.id','2023-04-01', 3500000,  'active',   'pbkdf2$da07900261928800$600000$011f02eda9ed3a4f11e773a2c5df8a59d7ec79202edb6bc9f1e34d81481571f6'),
-    ('e8',  'Hana Safitri',     'manager',             's3', '08890123456', 'hana.s@nandsboutique.id', '2022-03-10', 8500000,  'active',   'pbkdf2$450bca8984169800$600000$9177e2090daec83f5912a0abde76c92778536eef4c863243a07a36e4787a5365'),
-    ('e9',  'Ivan Kurniawan',   'kasir',               's3', '08901234567', 'ivan.k@nandsboutique.id', '2023-01-08', 4800000,  'active',   'pbkdf2$295f696ca6f8e000$600000$6dc147da1a02178d5b60d2e6c74f72f178863eb48d760e622561546eae2a94bf'),
-    ('e10', 'Julia Sari',       'staff',               's3', '08112345678', 'julia.s@nandsboutique.id','2023-07-15', 3500000,  'inactive', 'pbkdf2$20003e98a956b800$600000$dc1d00f004423cca544a335d1e6342e03ab58eac9b0bd2b66574947287bcce34');
+INSERT INTO employees (id, name, role, store_id, phone, email, join_date, salary, status) VALUES
+    ('e0',  'Admin Utama',      'admin',               's1', '08100000000', 'admin@nandsboutique.id',  '2020-01-01', 15000000, 'active'),
+    ('e1',  'Andi Prasetyo',    'manager',             's1', '08123456789', 'andi.p@nandsboutique.id', '2021-03-15', 8500000,  'active'),
+    ('e1b', 'Rina Marlina',     'manager_operasional', 's1', '08134567891', 'rina.m@nandsboutique.id', '2021-05-20', 8000000,  'active'),
+    ('e2',  'Budi Santoso',     'kasir',               's1', '08234567890', 'budi.s@nandsboutique.id', '2022-01-10', 4800000,  'active'),
+    ('e3',  'Citra Dewi',       'kasir',               's1', '08345678901', 'citra.d@nandsboutique.id', '2022-06-01', 4800000,  'active'),
+    ('e4',  'Dian Rahayu',      'staff',               's1', '08456789012', 'dian.r@nandsboutique.id', '2023-02-20', 3500000,  'active'),
+    ('e5',  'Eko Wijaya',       'manager',             's2', '08567890123', 'eko.w@nandsboutique.id',  '2021-07-05', 8500000,  'active'),
+    ('e6',  'Fitri Handayani',  'kasir',               's2', '08678901234', 'fitri.h@nandsboutique.id','2022-09-15', 4800000,  'active'),
+    ('e7',  'Galih Permana',    'staff',               's2', '08789012345', 'galih.p@nandsboutique.id','2023-04-01', 3500000,  'active'),
+    ('e8',  'Hana Safitri',     'manager',             's3', '08890123456', 'hana.s@nandsboutique.id', '2022-03-10', 8500000,  'active'),
+    ('e9',  'Ivan Kurniawan',   'kasir',               's3', '08901234567', 'ivan.k@nandsboutique.id', '2023-01-08', 4800000,  'active'),
+    ('e10', 'Julia Sari',       'staff',               's3', '08112345678', 'julia.s@nandsboutique.id','2023-07-15', 3500000,  'inactive');
 
 -- ----------------------------------------------------------------------------
 -- MEMBERS
@@ -430,8 +427,8 @@ INSERT INTO transactions (id, transaction_date, store_id, store_name, cashier_id
      530000, 0, 'amount', NULL, 53000, 583000, 600000, 17000, 'cash', '', NULL, NULL, 0);
 
 -- ----------------------------------------------------------------------------
--- 2) ROW LEVEL SECURITY - aktifkan + policy akses penuh utk anon & authenticated
---    (ubah policy ini bila ingin membatasi akses per pengguna)
+-- 2) ROW LEVEL SECURITY - aman secara default. Jalankan release-security.sql
+--    setelah setup untuk memberi akses kepada karyawan terautentikasi.
 -- ----------------------------------------------------------------------------
 DO $$
 DECLARE t TEXT;
@@ -439,9 +436,8 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['stores','categories','products','product_variants','store_stocks','employees','members','discounts','transactions','deleted_transactions','attendance_records','app_settings','expenses','cash_deposits'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS p_all_anon ON %I', t);
-    EXECUTE format('CREATE POLICY p_all_anon ON %I FOR ALL TO anon USING (true) WITH CHECK (true)', t);
     EXECUTE format('DROP POLICY IF EXISTS p_all_auth ON %I', t);
-    EXECUTE format('CREATE POLICY p_all_auth ON %I FOR ALL TO authenticated USING (true) WITH CHECK (true)', t);
+    EXECUTE format('REVOKE ALL ON TABLE %I FROM anon', t);
   END LOOP;
 END $$;
 

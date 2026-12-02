@@ -1,4 +1,5 @@
-﻿import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import type { Session } from "@supabase/supabase-js";
 import LoginView from "./components/LoginView";
 import Sidebar, { MobileBottomNav } from "./components/Sidebar";
 
@@ -28,7 +29,6 @@ import { getTier } from "./data/members";
 import { defaultSettings } from "./data/settings";
 import type { BrandSettings } from "./data/settings";
 import { assetUrl } from "./lib/assets";
-import { hashPin, isHashedPin } from "./lib/auth";
 import { checkForAppUpdate, type AppUpdate } from "./lib/appUpdate";
 import { notifyUser, requestNotificationPermission } from "./lib/notifications";
 import { supabase } from "./lib/supabase";
@@ -37,8 +37,6 @@ import { recordAudit, loadSessionVersions, getLocalSessionVersion, setLocalSessi
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const IDLE_EVENTS = ["mousemove", "keydown", "click", "touchstart", "scroll"] as const;
 
-const SESSION_KEY = "nands-current-user-id";
-const SESSION_EXPIRY_KEY = "nands-session-expiry";
 const BRAND_CACHE_KEY = "nands-brand-cache";
 const UNREAD_COUNTS_KEY = "nands-unread-counts";
 const READ_AT_KEY = "nands-read-at";
@@ -95,6 +93,11 @@ function MenuLoading({ image, name, description }: { image: string; name: string
 }
 
 export default function App({ menu = "index" }: { menu?: string } = {}) {
+  const [authReady, setAuthReady] = useState(false);
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [authNotice, setAuthNotice] = useState("");
+  const [sessionVersionsReady, setSessionVersionsReady] = useState(false);
+  const freshLoginRef = useRef(false);
   const {
     ready,
     products, setProducts,
@@ -113,21 +116,15 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     salaryRecords, setSalaryRecords,
     kasbon, setKasbon,
     flush,
-  } = useSyncedStore();
+  } = useSyncedStore(authReady && Boolean(authSession));
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
   const [brandCache] = useState(loadBrandCache);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
   const [unreadCounts, setUnreadCounts] = useState(loadUnreadCounts);
   const [sessionVersions, setSessionVersions] = useState<Record<string, number>>({});
-  const sessionVersionsRef = useRef(sessionVersions);
-  sessionVersionsRef.current = sessionVersions;
   const page = menu;
   const [activeStore, setActiveStore] = useState(() => {
-    try {
-      const uid = localStorage.getItem(SESSION_KEY);
-      const key = uid ? `nands-active-store-${uid}` : "nands-active-store";
-      return localStorage.getItem(key) || "s1";
-    } catch { return "s1"; }
+    try { return localStorage.getItem("nands-active-store") || "s1"; } catch { return "s1"; }
   });
 
   useEffect(() => {
@@ -138,9 +135,44 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
   }, [activeStore, currentUser]);
 
   useEffect(() => {
-    if (!ready) return;
+    let active = true;
+    let receivedAuthEvent = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      receivedAuthEvent = true;
+      setAuthSession(session);
+      setAuthReady(true);
+      if (event === "SIGNED_IN") {
+        freshLoginRef.current = true;
+        setSessionVersionsReady(false);
+      }
+      if (!session) {
+        freshLoginRef.current = false;
+        setSessionVersionsReady(false);
+        setCurrentUser(null);
+      }
+    });
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active || receivedAuthEvent) return;
+      if (error) {
+        console.error("[auth] gagal memulihkan sesi:", error);
+        setAuthSession(null);
+      } else {
+        setAuthSession(data.session);
+      }
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !authSession) return;
     try { localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify(settings.brand)); } catch { /* ignore */ }
-  }, [ready, settings.brand]);
+  }, [ready, authSession, settings.brand]);
 
   useEffect(() => {
     if (!ready) return;
@@ -198,7 +230,7 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
   useEffect(() => {
     if (!ready || !currentUser) return;
     void requestNotificationPermission();
-    const channel = supabase.channel(`nands-notifications-${currentUser.id}`)
+    const channel = supabase.channel(`nands-notifications-${currentUser.id}`, { config: { private: true } })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, payload => {
         if (payload.new.sender_id === currentUser.id) return;
         setUnreadCounts(prev => {
@@ -221,73 +253,60 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     return () => { void supabase.removeChannel(channel); };
   }, [ready, currentUser]);
 
-  // Restore session dari {id} saja (tanpa PIN tersimpan),
-  // validasi terhadap data karyawan terkini + batas sesi.
   useEffect(() => {
-    if (!ready) return;
-    const storedId = (() => {
-      try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
-    })();
-    if (!storedId) return;
-    const expiry = (() => {
-      try { return Number(localStorage.getItem(SESSION_EXPIRY_KEY)) || 0; } catch { return 0; }
-    })();
-    if (expiry > 0 && Date.now() > expiry) {
-      try {
-        localStorage.removeItem(SESSION_KEY);
-        localStorage.removeItem(SESSION_EXPIRY_KEY);
-      } catch { /* ignore */ }
+    if (!authReady) return;
+    if (!authSession) {
+      setCurrentUser(null);
       return;
     }
-    const fresh = employees.find(e => e.id === storedId);
-    if (!fresh) return;
-    setActiveStore(loadSavedActiveStore(fresh));
-    setCurrentUser(fresh);
-  }, [ready, employees]);
-
-  // Muat versi sesi (untuk pencabutan lintas perangkat) saat siap + tiap 30 detik.
-  useEffect(() => {
+    if (!sessionVersionsReady) return;
     if (!ready) return;
+    const fresh = employees.find(e => e.authUserId === authSession.user.id);
+    if (!fresh || fresh.status !== "active") {
+      setAuthNotice("Akun belum terhubung ke data karyawan aktif. Hubungi administrator.");
+      void supabase.auth.signOut().then(({ error }) => {
+        if (error) console.error("[auth] gagal mengakhiri sesi tidak valid:", error);
+      });
+      return;
+    }
+    setAuthNotice("");
+    setCurrentUser(fresh);
+    if (freshLoginRef.current) {
+      setLocalSessionVersion(fresh.id, sessionVersions[fresh.id] ?? 0);
+      freshLoginRef.current = false;
+    }
+    setActiveStore(fresh.role === "admin" || fresh.role === "manager" || fresh.role === "manager_operasional"
+      ? loadSavedActiveStore(fresh)
+      : fresh.storeId);
+  }, [authReady, authSession, ready, employees, sessionVersionsReady, sessionVersions]);
+
+  useEffect(() => {
+    if (!ready || !authSession) return;
     let cancelled = false;
     const load = async () => {
       const versions = await loadSessionVersions();
-      if (!cancelled) setSessionVersions(versions);
+      if (!cancelled) {
+        setSessionVersions(versions);
+        setSessionVersionsReady(true);
+      }
     };
     void load();
     const timer = setInterval(() => void load(), 30000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [ready]);
+  }, [ready, authSession]);
 
-  // Sesinya dicabut admin di perangkat lain -> logout otomatis.
   useEffect(() => {
     if (!ready || !currentUser) return;
     const expected = sessionVersions[currentUser.id];
     if (expected && expected > getLocalSessionVersion(currentUser.id)) {
       recordAudit(currentUser, "session_revoked", `perangkat=${navigator.userAgent.slice(0, 80)}`);
       clearLocalSessionVersion(currentUser.id);
-      setCurrentUser(null);
-      try {
-        localStorage.removeItem(SESSION_KEY);
-        localStorage.removeItem(SESSION_EXPIRY_KEY);
-        localStorage.setItem("nands-revoked-for", currentUser.name || currentUser.id);
-      } catch { /* ignore */ }
-      if (!location.pathname.includes("index.html")) location.href = "index.html";
+      setAuthNotice("Sesi akun Anda dicabut oleh admin. Silakan masuk kembali.");
+      void supabase.auth.signOut().then(({ error }) => {
+        if (error) console.error("[auth] gagal mengakhiri sesi yang dicabut:", error);
+      });
     }
   }, [ready, currentUser, sessionVersions]);
-
-  // Migrasi PIN lama (masih plaintext) ke hash PBKDF2 terkini.
-  const pinMigratedRef = useRef(false);
-  useEffect(() => {
-    if (!ready || pinMigratedRef.current) return;
-    if (!employees.some(e => e.pin && !isHashedPin(e.pin))) return;
-    pinMigratedRef.current = true;
-    void (async () => {
-      const next = await Promise.all(
-        employees.map(async e => (e.pin && !isHashedPin(e.pin) ? { ...e, pin: await hashPin(e.pin) } : e)),
-      );
-      setEmployees(next);
-    })();
-  }, [ready, employees, setEmployees]);
 
   // Idle timeout: logout otomatis setelah 30 menit tanpa aktivitas.
   useEffect(() => {
@@ -299,12 +318,10 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
         recordAudit(currentUser, "logout_idle", `toko=${activeStore}`);
         clearLocalSessionVersion(currentUser.id);
         setCurrentUser(null);
-        try {
-          localStorage.removeItem(SESSION_KEY);
-          localStorage.removeItem(SESSION_EXPIRY_KEY);
-        } catch { /* ignore */ }
+        void supabase.auth.signOut().then(({ error }) => {
+          if (error) console.error("[auth] gagal mengakhiri sesi idle:", error);
+        });
       }, IDLE_TIMEOUT_MS);
-      try { localStorage.setItem(SESSION_EXPIRY_KEY, String(Date.now() + IDLE_TIMEOUT_MS)); } catch { /* ignore */ }
     };
     IDLE_EVENTS.forEach(ev => window.addEventListener(ev, reset, { passive: true }));
     reset();
@@ -336,10 +353,9 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     const fresh = employees.find(e => e.id === currentUser.id);
     if (!fresh || fresh.status !== "active") {
       setCurrentUser(null);
-      try {
-        localStorage.removeItem(SESSION_KEY);
-        localStorage.removeItem(SESSION_EXPIRY_KEY);
-      } catch { /* ignore */ }
+      void supabase.auth.signOut().then(({ error }) => {
+        if (error) console.error("[auth] gagal mengakhiri sesi karyawan nonaktif:", error);
+      });
       return;
     }
     if (fresh.role !== currentUser.role || fresh.name !== currentUser.name || fresh.storeId !== currentUser.storeId) {
@@ -352,21 +368,17 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
 
   const storeName = stores.find(s => s.id === activeStore)?.name ?? "";
 
-  const handleLogin = (emp: Employee) => {
-    setCurrentUser(emp);
-    setLocalSessionVersion(emp.id, sessionVersions[emp.id] ?? 0);
-    try {
-      localStorage.setItem(SESSION_KEY, emp.id);
-      localStorage.setItem(SESSION_EXPIRY_KEY, String(Date.now() + IDLE_TIMEOUT_MS));
-    } catch { /* ignore */ }
-    const allowed = getAllowedMenus(emp.role, settings.roles);
-    const nextStore = loadSavedActiveStore(emp);
-    setActiveStore(nextStore);
-    try { localStorage.setItem(`nands-active-store-${emp.id}`, nextStore); } catch { /* ignore */ }
-    const todayStr = todayISO();
-    const clockedToday = attendance.some(r => r.employeeId === emp.id && r.date === todayStr && r.storeId === nextStore);
-    const target = allowed.includes("attendance") && !clockedToday ? "attendance" : (allowed[0] ?? "pos");
-    location.href = MENU_PAGES[target] ?? "kasir.html";
+  const handleLogin = async (email: string, password: string) => {
+    setAuthNotice("");
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+  };
+
+  const verifyPassword = async (password: string) => {
+    const email = authSession?.user.email;
+    if (!email) throw new Error("Sesi login tidak valid. Silakan masuk kembali.");
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw new Error("Kata sandi salah atau verifikasi gagal.");
   };
 
   const handleLogout = () => {
@@ -374,11 +386,16 @@ export default function App({ menu = "index" }: { menu?: string } = {}) {
     recordAudit(actor, "logout", `toko=${activeStore}`);
     clearLocalSessionVersion(actor?.id ?? "");
     setCurrentUser(null);
-    try {
-      localStorage.removeItem(SESSION_KEY);
-      localStorage.removeItem(SESSION_EXPIRY_KEY);
-    } catch { /* ignore */ }
-    void flush().finally(() => { location.href = "index.html"; });
+    void (async () => {
+      await flush();
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        console.error("[auth] gagal keluar:", error);
+        setAuthNotice("Gagal mengakhiri sesi. Periksa koneksi lalu coba lagi.");
+        return;
+      }
+      location.href = "index.html";
+    })().catch(error => console.error("[auth] proses keluar gagal:", error));
   };
 
   const handleNewTransaction = (t: Transaction) => {
@@ -504,10 +521,31 @@ const handleResetSalary = (): Promise<ResetResult> =>
 
   const handleResetChat = (): Promise<ResetResult> =>
     runReset(async () => {
-      const { error: messageError } = await supabase.from("chat_messages").delete().not("id", "is", null);
-      if (messageError) throw messageError;
+      const paths: string[] = [];
+      const collectPaths = async (prefix: string): Promise<void> => {
+        const { data, error } = await supabase.storage
+          .from("chat-attachments")
+          .list(prefix, { limit: 1000, sortBy: { column: "name", order: "asc" } });
+        if (error) throw error;
+        for (const item of data ?? []) {
+          const path = prefix ? `${prefix}/${item.name}` : item.name;
+          if (item.id) paths.push(path);
+          else await collectPaths(path);
+        }
+      };
+      await collectPaths("");
+      if (paths.length) {
+        for (let i = 0; i < paths.length; i += 100) {
+          const { error } = await supabase.storage
+            .from("chat-attachments")
+            .remove(paths.slice(i, i + 100));
+          if (error) throw error;
+        }
+      }
       const { error: deletionError } = await supabase.from("chat_message_deletions").delete().not("message_id", "is", null);
       if (deletionError) throw deletionError;
+      const { error: messageError } = await supabase.from("chat_messages").delete().not("id", "is", null);
+      if (messageError) throw messageError;
     });
 
   const handleResetEmployees = (): Promise<ResetResult> =>
@@ -552,12 +590,20 @@ const handleResetSalary = (): Promise<ResetResult> =>
     });
 
   const handleResetProducts = (): Promise<ResetResult> =>
-    runReset(async () => { if (products.length) setProducts([]); });
+    runReset(async () => {
+      if (!products.length) return;
+      await deleteRows("products", products.map(p => p.id));
+      setProducts([]);
+    });
 
   const handleResetDiscounts = (): Promise<ResetResult> =>
-    runReset(async () => { if (discounts.length) setDiscounts([]); });
+    runReset(async () => {
+      if (!discounts.length) return;
+      await deleteRows("discounts", discounts.map(d => d.id));
+      setDiscounts([]);
+    });
 
-  if (!ready) {
+  if (!authReady || (authSession && !ready)) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
         <div className="swipe-card relative w-16 h-16 rounded-2xl overflow-hidden shrink-0" style={{ background: "rgba(124,58,237,0.12)" }}>
@@ -570,8 +616,11 @@ const handleResetSalary = (): Promise<ResetResult> =>
     );
   }
 
+  if (!authSession) {
+    return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
+  }
   if (!currentUser) {
-    return <LoginView employees={employees} stores={stores} brand={settings.brand} roles={settings.roles} onLogin={handleLogin} />;
+    return <MenuLoading image={brandCache.loadingImage} name={brandCache.name} description={brandCache.loadingDescription} />;
   }
 
   const role = currentUser.role;
@@ -698,6 +747,7 @@ const canDepositBank = has("deposit", "bank");
             printer={settings.printer}
             payments={settings.payments}
             currentUser={currentUser}
+            verifyPassword={verifyPassword}
           />
         )}
         {safeTab === "chat" && (
@@ -740,6 +790,7 @@ const canDepositBank = has("deposit", "bank");
             canEdit={canProductEdit}
             canDelete={canProductDelete}
             currentUser={currentUser}
+            verifyPassword={verifyPassword}
           />
         )}
         {safeTab === "employee" && (
@@ -766,6 +817,7 @@ const canDepositBank = has("deposit", "bank");
             canGajiEdit={canEmpGajiEdit}
             canGajiDelete={canEmpGajiDelete}
             settings={settings}
+            verifyPassword={verifyPassword}
           />
         )}
         {safeTab === "store" && (

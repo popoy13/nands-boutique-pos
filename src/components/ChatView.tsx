@@ -14,6 +14,7 @@ interface ChatMessage {
   kind: MessageKind;
   body: string;
   attachment_url?: string | null;
+  attachment_display_url?: string | null;
   attachment_name?: string | null;
   attachment_mime?: string | null;
   latitude?: number | null;
@@ -23,6 +24,30 @@ interface ChatMessage {
 }
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
+const SIGNED_URL_SECONDS = 60 * 60;
+
+const resolveAttachmentUrl = async (value?: string | null) => {
+  if (!value) return null;
+  const legacyPublicPath = "/storage/v1/object/public/chat-attachments/";
+  const marker = value.indexOf(legacyPublicPath);
+  const path = marker >= 0
+    ? decodeURIComponent(value.slice(marker + legacyPublicPath.length).split("?")[0])
+    : value;
+  if (/^https?:\/\//i.test(path)) return path;
+  const { data, error } = await supabase.storage
+    .from("chat-attachments")
+    .createSignedUrl(path, SIGNED_URL_SECONDS);
+  if (error) {
+    console.warn("[chat] gagal membuat tautan lampiran:", error);
+    return null;
+  }
+  return data.signedUrl;
+};
+
+const resolveMessageAttachment = async (message: ChatMessage): Promise<ChatMessage> => ({
+  ...message,
+  attachment_display_url: await resolveAttachmentUrl(message.attachment_url),
+});
 
 const formatTime = (value: string) =>
   new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
@@ -80,15 +105,18 @@ export default function ChatView({
         .order("created_at", { ascending: true })
         .limit(500);
       if (cancelled) return;
-      if (loadError) setError(`Chat belum siap: ${loadError.message}. Jalankan database/chat.sql di Supabase.`);
+      if (loadError) setError(`Chat belum siap: ${loadError.message}. Jalankan database/release-security.sql lalu database/chat.sql di Supabase.`);
       else {
         const { data: deleted, error: deletedError } = await supabase
           .from("chat_message_deletions")
           .select("message_id")
           .eq("employee_id", currentUser.id);
-        if (deletedError) setError(`Chat belum siap: ${deletedError.message}. Jalankan database/chat.sql di Supabase.`);
+        if (deletedError) setError(`Chat belum siap: ${deletedError.message}. Jalankan database/release-security.sql lalu database/chat.sql di Supabase.`);
         const deletedIds = new Set((deleted ?? []).map(row => String(row.message_id)));
-        setMessages((data ?? []).filter(row => !deletedIds.has(String(row.id))) as ChatMessage[]);
+        const visibleMessages = (data ?? []).filter(row => !deletedIds.has(String(row.id))) as ChatMessage[];
+        const resolvedMessages = await Promise.all(visibleMessages.map(resolveMessageAttachment));
+        if (cancelled) return;
+        setMessages(resolvedMessages);
       }
       setLoading(false);
       setTimeout(scrollToBottom, 50);
@@ -96,16 +124,22 @@ export default function ChatView({
     void load();
 
     const channel = supabase.channel("employee-chat", {
-      config: { presence: { key: currentUser.id } },
+      config: { private: true, presence: { key: currentUser.id } },
     });
     channelRef.current = channel;
     channel
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, payload => {
-        setMessages(prev => prev.some(m => m.id === payload.new.id) ? prev : [...prev, payload.new as ChatMessage]);
-        setTimeout(scrollToBottom, 50);
+        void resolveMessageAttachment(payload.new as ChatMessage).then(message => {
+          if (cancelled) return;
+          setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+          setTimeout(scrollToBottom, 50);
+        });
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_messages" }, payload => {
-        setMessages(prev => prev.map(message => message.id === payload.new.id ? payload.new as ChatMessage : message));
+        void resolveMessageAttachment(payload.new as ChatMessage).then(message => {
+          if (cancelled) return;
+          setMessages(prev => prev.map(existing => existing.id === message.id ? message : existing));
+        });
       })
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "chat_messages" }, payload => {
         setMessages(prev => prev.filter(message => message.id !== payload.old.id));
@@ -134,8 +168,7 @@ export default function ChatView({
     const path = `${currentUser.id}/${Date.now()}-${safeName}`;
     const result = await supabase.storage.from("chat-attachments").upload(path, file, { upsert: false });
     if (result.error) throw new Error(`Upload gagal: ${result.error.message}`);
-    const publicUrl = supabase.storage.from("chat-attachments").getPublicUrl(path).data.publicUrl;
-    return { kind, url: publicUrl, name: file.name, mime: file.type };
+    return { kind, url: path, name: file.name, mime: file.type };
   };
 
   const insertMessage = async (payload: Partial<ChatMessage>) => {
@@ -152,7 +185,10 @@ export default function ChatView({
       longitude: payload.longitude ?? null,
     }).select().single();
     if (insertError) throw new Error(insertError.message);
-    if (data) setMessages(prev => prev.some(m => m.id === data.id) ? prev : [...prev, data as ChatMessage]);
+    if (data) {
+      const message = await resolveMessageAttachment(data as ChatMessage);
+      setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+    }
   };
 
   const send = async () => {
@@ -238,6 +274,7 @@ export default function ChatView({
   };
 
   const recallMessage = async (message: ChatMessage) => {
+    if (!canRecallAll) return;
     if (message.sender_id !== currentUser.id || message.deleted_at) return;
     if (!window.confirm("Tarik pesan ini untuk semua karyawan?")) return;
     setBusyMessageId(message.id);
@@ -258,6 +295,7 @@ export default function ChatView({
   };
 
   const deleteForMe = async (message: ChatMessage) => {
+    if (!canDeleteForMe) return;
     if (!window.confirm("Hapus pesan ini dari tampilan Anda?")) return;
     setBusyMessageId(message.id);
     setError("");
@@ -335,6 +373,33 @@ export default function ChatView({
     if (!window.confirm("Tindakan ini permanen dan tidak dapat dibatalkan. Lanjutkan?")) return;
     setBulkDeleting(true);
     setError("");
+    try {
+      const paths: string[] = [];
+      const collectPaths = async (prefix: string): Promise<void> => {
+        const { data, error } = await supabase.storage
+          .from("chat-attachments")
+          .list(prefix, { limit: 1000, sortBy: { column: "name", order: "asc" } });
+        if (error) throw error;
+        for (const item of data ?? []) {
+          const path = prefix ? `${prefix}/${item.name}` : item.name;
+          if (item.id) paths.push(path);
+          else await collectPaths(path);
+        }
+      };
+      await collectPaths("");
+      if (paths.length) {
+        for (let i = 0; i < paths.length; i += 100) {
+          const { error } = await supabase.storage
+            .from("chat-attachments")
+            .remove(paths.slice(i, i + 100));
+          if (error) throw error;
+        }
+      }
+    } catch (e) {
+      setError(`Lampiran chat gagal dihapus: ${(e as Error).message}`);
+      setBulkDeleting(false);
+      return;
+    }
     const { count, error: deleteError } = await supabase
       .from("chat_messages")
       .delete({ count: "exact" })
@@ -342,6 +407,7 @@ export default function ChatView({
     if (deleteError) {
       setError(`Semua data chat gagal dihapus: ${deleteError.message}`);
     } else {
+      await supabase.from("chat_message_deletions").delete().not("message_id", "is", null);
       setMessages([]);
       cancelSelection();
       setOpenMessageMenu(null);
@@ -353,9 +419,10 @@ export default function ChatView({
 
   const renderAttachment = (message: ChatMessage) => {
     if (!message.attachment_url) return null;
-    if (message.kind === "image") return <img src={message.attachment_url} alt={message.attachment_name ?? "Foto"} className="max-w-full max-h-64 rounded-xl object-cover" />;
-    if (message.kind === "audio") return <audio controls src={message.attachment_url} className="max-w-full" />;
-    return <a href={message.attachment_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline" style={{ background: "rgba(124,58,237,0.1)", color: "var(--accent)" }}>📎 {message.attachment_name ?? icon(message.kind)}</a>;
+    if (!message.attachment_display_url) return <span className="text-xs">Lampiran tidak tersedia</span>;
+    if (message.kind === "image") return <img src={message.attachment_display_url} alt={message.attachment_name ?? "Foto"} className="max-w-full max-h-64 rounded-xl object-cover" />;
+    if (message.kind === "audio") return <audio controls src={message.attachment_display_url} className="max-w-full" />;
+    return <a href={message.attachment_display_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline" style={{ background: "rgba(124,58,237,0.1)", color: "var(--accent)" }}>📎 {message.attachment_name ?? icon(message.kind)}</a>;
   };
 
   return (
@@ -400,13 +467,13 @@ export default function ChatView({
                       {message.kind === "location" && message.latitude != null && message.longitude != null && <a href={`https://www.google.com/maps?q=${message.latitude},${message.longitude}`} target="_blank" rel="noreferrer" className="underline text-xs">Buka di Google Maps</a>}
                     </>}
                   </div>
-                  {mine && <div className="relative shrink-0">
+                  {mine && (canRecallAll || canDeleteForMe) && <div className="relative shrink-0">
                     <button onClick={() => setOpenMessageMenu(openMessageMenu === message.id ? null : message.id)} disabled={busyMessageId === message.id} className="w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-50" style={{ color: "var(--muted-foreground)", background: "var(--secondary)" }} title="Aksi pesan" aria-label="Aksi pesan">
                       <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}><circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none" /></svg>
                     </button>
                     {openMessageMenu === message.id && <div className="absolute right-0 bottom-8 z-10 min-w-40 rounded-xl p-1 shadow-lg" style={{ background: "var(--card)", border: "1px solid var(--border)" }}>
-                      {!message.deleted_at && <button onClick={() => { setOpenMessageMenu(null); void recallMessage(message); }} className="block w-full text-left px-3 py-2 rounded-lg text-xs" style={{ color: "var(--accent)" }}>Tarik untuk semua</button>}
-                      <button onClick={() => { setOpenMessageMenu(null); void deleteForMe(message); }} className="block w-full text-left px-3 py-2 rounded-lg text-xs" style={{ color: "#dc2626" }}>Hapus dari saya</button>
+                      {canRecallAll && !message.deleted_at && <button onClick={() => { setOpenMessageMenu(null); void recallMessage(message); }} className="block w-full text-left px-3 py-2 rounded-lg text-xs" style={{ color: "var(--accent)" }}>Tarik untuk semua</button>}
+                      {canDeleteForMe && <button onClick={() => { setOpenMessageMenu(null); void deleteForMe(message); }} className="block w-full text-left px-3 py-2 rounded-lg text-xs" style={{ color: "#dc2626" }}>Hapus dari saya</button>}
                     </div>}
                   </div>}
                 </div>

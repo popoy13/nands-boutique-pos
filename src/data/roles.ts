@@ -122,20 +122,22 @@ const ROLE_DEFAULT_PERMISSIONS: Record<string, Record<string, string[]>> = {
   admin: allActionsFor(MENU_ITEMS.map(m => m.id)),
   manager: {
     ...allActionsFor(["history", "product", "employee", "settings", "expense", "deposit"]),
+    chat: ["delete_for_me"],
     store: [], discount: [], member: [], attendance: ["view_all"], attendanceHistory: ["view_all"],
     pos: [], report: [], inventory: [],
   },
   manager_operasional: {
     ...allActionsFor(["history", "product", "employee", "settings", "expense", "deposit"]),
+    chat: ["delete_for_me"],
     store: [], discount: [], member: [], attendance: ["view_all"], attendanceHistory: ["view_all"],
     pos: [], report: [], inventory: [],
   },
   kasir: {
-    history: ["print"], attendance: [], attendanceHistory: [],
+    history: ["print"], chat: ["delete_for_me"], attendance: [], attendanceHistory: [],
     store: [], discount: [], member: [], settings: [], product: [], employee: [], pos: [], report: [], inventory: [],
   },
   staff: {
-    attendance: [], attendanceHistory: [],
+    chat: ["delete_for_me"], attendance: [], attendanceHistory: [],
     history: [], store: [], discount: [], member: [], settings: [], product: [], employee: [], pos: [], report: [], inventory: [],
   },
 };

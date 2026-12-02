@@ -377,7 +377,12 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
   };
 
   const resetOne = (label: string, fn: () => Promise<ResetResult>) =>
-    void fn().then(res => finishReset(res, `${label} berhasil dihapus`));
+    void (async () => {
+      if (!window.confirm(`Hapus ${label}? Tindakan ini permanen.`)) return;
+      if (label.toLowerCase().includes("chat") && !window.confirm("Konfirmasi kedua: hapus seluruh isi chat untuk semua karyawan?")) return;
+      const res = await fn();
+      finishReset(res, `${label} berhasil dihapus`);
+    })();
 
   const commitRoles = (updated: AppSettings["roles"]) => {
     setDraftRoles(updated);
@@ -393,8 +398,10 @@ export default function SettingsView({ settings, stores, employees, onSaveSettin
     if (!cfg) return;
     const has = cfg.menus.includes(menu);
     const permissions = { ...(cfg.permissions ?? {}) };
-    if (!has && !permissions[menu] && (ACTION_ITEMS[menu]?.length ?? 0) > 0) {
-      permissions[menu] = [...ACTION_ITEMS[menu]];
+    if (!has && (ACTION_ITEMS[menu]?.length ?? 0) > 0) {
+      permissions[menu] = menu === "chat"
+        ? (roleKey === "admin" ? [...ACTION_ITEMS.chat] : ["delete_for_me"])
+        : [...ACTION_ITEMS[menu]];
     }
     commitRoles({ ...draftRoles, [roleKey]: { ...cfg, menus: has ? cfg.menus.filter(m => m !== menu) : [...cfg.menus, menu], permissions } });
   };

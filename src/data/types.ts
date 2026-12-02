@@ -88,6 +88,7 @@ export interface Store {
 
 export interface Employee {
   id: string;
+  authUserId?: string;
   name: string;
   photo?: string;
   role: string;
@@ -97,7 +98,6 @@ export interface Employee {
   joinDate: string;
   salary: number;
   status: "active" | "inactive";
-  pin: string;
 }
 
 export interface Discount {

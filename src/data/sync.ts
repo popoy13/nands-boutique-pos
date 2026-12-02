@@ -63,6 +63,7 @@ export const storeToDB = (st: Store) => ({
 
 export const empFromDB = (r: Record<string, unknown>): Employee => ({
   id: s(r.id),
+  authUserId: s(r.auth_user_id) || undefined,
   name: s(r.name),
   photo: s(r.photo) || undefined,
   role: r.role as Employee["role"],
@@ -72,10 +73,10 @@ export const empFromDB = (r: Record<string, unknown>): Employee => ({
   joinDate: s(r.join_date),
   salary: n(r.salary),
   status: r.status === "inactive" ? "inactive" : "active",
-  pin: s(r.pin),
 })
 export const empToDB = (e: Employee) => ({
   id: e.id,
+  auth_user_id: e.authUserId ?? null,
   name: e.name,
   photo: e.photo ?? null,
   role: e.role,
@@ -85,7 +86,6 @@ export const empToDB = (e: Employee) => ({
   join_date: e.joinDate,
   salary: e.salary,
   status: e.status,
-  pin: e.pin,
 })
 
 /* ---------------- members ---------------- */
@@ -843,6 +843,11 @@ export interface AllData {
   categories: Category[]
 }
 
+export type CoreData = Pick<
+  AllData,
+  "products" | "stores" | "employees" | "members" | "discounts" | "settings" | "categories"
+>
+
 export interface Category {
   id: string
   name: string
@@ -853,23 +858,9 @@ export interface LoadResult {
   data: AllData | null
 }
 
-export async function loadAll(): Promise<LoadResult> {
+export async function loadAll(onCoreLoaded?: (data: CoreData) => void): Promise<LoadResult> {
   try {
-    const [
-      prodR,
-      varR,
-      stkR,
-      catR,
-      storeR,
-      empR,
-      memR,
-      discR,
-      attR,
-      depR,
-      trxR,
-      delR,
-      setR,
-    ] = await Promise.all([
+    const corePromise = Promise.all([
       supabase.from("products").select("*"),
       supabase.from("product_variants").select("*"),
       supabase.from("store_stocks").select("*"),
@@ -878,24 +869,36 @@ export async function loadAll(): Promise<LoadResult> {
       supabase.from("employees").select("*"),
       supabase.from("members").select("*"),
       supabase.from("discounts").select("*"),
+      supabase.from("app_settings").select("*"),
+    ])
+    const deferredPromise = Promise.all([
       supabase.from("attendance_records").select("*"),
       supabase.from("cash_deposits").select("*"),
       supabase.from("transactions").select("*"),
       supabase.from("deleted_transactions").select("*"),
-      supabase.from("app_settings").select("*"),
     ])
 
-    const products = productsFromDB(
+    const [prodR, varR, stkR, catR, storeR, empR, memR, discR, setR] = await corePromise
+    const categories = first(catR).map((c) => ({ id: s(c.id), name: s(c.name) }))
+    const settingsRows = first(setR)
+    const coreData: CoreData = {
+      products: productsFromDB(
       first(prodR),
       first(varR),
       first(stkR),
       first(catR),
-    )
-    const catMap = new Map<string, string>()
-    for (const c of catR.data ?? []) catMap.set(s(c.id), s(c.name))
-    setCategoriesCache(catMap)
+      ),
+      stores: first(storeR).map(storeFromDB),
+      employees: first(empR).map(empFromDB),
+      members: first(memR).map(memFromDB),
+      discounts: first(discR).map(discFromDB),
+      settings: settingsFromDB(settingsRows),
+      categories,
+    }
+    setCategoriesCache(new Map(categories.map((c) => [c.id, c.name])))
+    onCoreLoaded?.(coreData)
 
-    const settingsRows = first(setR)
+    const [attR, depR, trxR, delR] = await deferredPromise
     const expenses = expensesFromSettings(settingsRows)
     const depoesFromTable = depR.error ? [] : (depR.data ?? []).map(depFromDB)
     const deposits = depoesFromTable.length
@@ -908,11 +911,7 @@ export async function loadAll(): Promise<LoadResult> {
     return {
       ok: true,
       data: {
-        products,
-        stores: first(storeR).map(storeFromDB),
-        employees: first(empR).map(empFromDB),
-        members: first(memR).map(memFromDB),
-        discounts: first(discR).map(discFromDB),
+        ...coreData,
         attendance: first(attR).map(attFromDB),
         expenses,
         deposits,
@@ -921,8 +920,6 @@ export async function loadAll(): Promise<LoadResult> {
         kasbon,
         transactions: first(trxR).map(trxFromDB),
         deletedTransactions: first(delR).map(delFromDB),
-        settings: settingsFromDB(settingsRows),
-        categories: first(catR).map((c) => ({ id: s(c.id), name: s(c.name) })),
       },
     }
   } catch (e) {

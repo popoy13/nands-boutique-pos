@@ -80,8 +80,7 @@ CREATE TABLE store_stocks (
 );
 
 -- ----------------------------------------------------------------------------
--- EMPLOYEES (karyawan; PIN disimpan plain-text untuk prototype saja)
---   === PENTING: untuk produksi, ganti dengan hash (bcrypt) ===
+-- EMPLOYEES (karyawan; login produksi menggunakan Supabase Auth)
 -- ----------------------------------------------------------------------------
 CREATE TABLE employees (
     id          TEXT PRIMARY KEY,
@@ -93,8 +92,7 @@ CREATE TABLE employees (
     email       TEXT NOT NULL DEFAULT '',
     join_date   DATE NOT NULL DEFAULT CURRENT_DATE,
     salary      NUMERIC(14,2) NOT NULL DEFAULT 0,
-    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
-    pin         TEXT NOT NULL
+    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive'))
 );
 
 -- ----------------------------------------------------------------------------

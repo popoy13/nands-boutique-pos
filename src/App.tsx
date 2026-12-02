@@ -607,7 +607,11 @@ const handleResetSalary = (): Promise<ResetResult> =>
       setDiscounts([]);
     });
 
-  if (!authReady || (authSession && !ready)) {
+  if (!authReady) {
+    return <div className="h-full min-h-screen" style={{ background: "var(--sidebar)" }} aria-busy="true" />;
+  }
+
+  if (authSession && !ready) {
     return <LoadingScreen brand={brandCache} />;
   }
 

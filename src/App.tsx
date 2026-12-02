@@ -80,12 +80,17 @@ function loadBrandCache(): BrandSettings {
   return defaultSettings.brand;
 }
 
-function MenuLoading({ name, description, image }: { name: string; description: string; image: string }) {
+function LoadingScreen({ name, description, image }: { name: string; description: string; image: string }) {
   return (
-    <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
-      {image && <img src={assetUrl(image)} alt="" className="max-h-28 max-w-28 object-contain" />}
-      <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{name}</div>
-      <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{description}</div>
+    <div className="loading-screen" role="status" aria-label={description || "Memuat"}>
+      {image && <img src={assetUrl(image)} alt="" className="loading-screen__image" />}
+      <div className="loading-screen__name">{name}</div>
+      <div className="loading-screen__description">{description}</div>
+      <div className="loading-screen__dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
     </div>
   );
 }
@@ -603,20 +608,14 @@ const handleResetSalary = (): Promise<ResetResult> =>
     });
 
   if (!authReady || (authSession && !ready)) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center gap-3" style={{ background: "var(--background)" }}>
-        {brandCache.loadingImage && <img src={assetUrl(brandCache.loadingImage)} alt="" className="max-h-28 max-w-28 object-contain" />}
-        <div style={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700, fontSize: 15 }}>{brandCache.name}</div>
-        <div className="text-xs animate-pulse" style={{ color: "var(--muted-foreground)" }}>{brandCache.loadingDescription}</div>
-      </div>
-    );
+    return <LoadingScreen name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
   }
 
   if (!authSession) {
     return <LoginView brand={brandCache} notice={authNotice} onLogin={handleLogin} />;
   }
   if (!currentUser) {
-    return <MenuLoading name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
+    return <LoadingScreen name={brandCache.name} description={brandCache.loadingDescription} image={brandCache.loadingImage} />;
   }
 
   const role = currentUser.role;
@@ -707,7 +706,7 @@ const canDepositBank = has("deposit", "bank");
       />
 
       <div className="flex-1 min-w-0 overflow-hidden">
-        <Suspense fallback={<MenuLoading name={settings.brand.name} description={settings.brand.loadingDescription} image={settings.brand.loadingImage} />}>
+        <Suspense fallback={<LoadingScreen name={settings.brand.name} description={settings.brand.loadingDescription} image={settings.brand.loadingImage} />}>
         {safeTab === "pos" && (
           <POSView
             key={activeStore}

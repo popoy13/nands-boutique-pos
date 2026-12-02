@@ -1,6 +1,5 @@
--- Audit log aktivitas penting (login, logout, ganti PIN, CRUD sensitif).
--- Jalankan sekali di Supabase SQL Editor lalu save (insert akan retry otomatis
--- bila tabel belum ada, jadi dicek sekali saja setelah ini).
+-- Audit log aktivitas penting.
+-- Jalankan setelah database/release-security.sql di Supabase SQL Editor.
 create table if not exists public.audit_log (
   id uuid primary key default gen_random_uuid(),
   created_at timestamptz not null default now(),
@@ -16,18 +15,22 @@ create index if not exists audit_log_employee_idx on public.audit_log (employee_
 
 alter table public.audit_log enable row level security;
 
--- Aplikasi ini berjalan dengan anon key (client-only). Selama RLS di tabel
--- lain masih terbuka untuk kompatibilitas deployment, beri anon izin tulis
--- record audit (insert-only). Hapus policy di bawah ini bila RLS ditutup.
-drop policy if exists "audit_log_anon_insert" on public.audit_log;
-create policy "audit_log_anon_insert"
-  on public.audit_log for insert to anon
-  with check (true);
+revoke all on table public.audit_log from public, anon, authenticated;
+grant insert, select on table public.audit_log to authenticated;
 
--- Baca record audit hanya oleh sesi terautentikasi (admin). Selama belum
--- pakai Supabase Auth, pengguna boleh membaca lewat anon juga; sesuaikan
--- bila mau dibatasi.
+drop policy if exists "audit_log_anon_insert" on public.audit_log;
 drop policy if exists "audit_log_anon_select" on public.audit_log;
-create policy "audit_log_anon_select"
-  on public.audit_log for select to anon
-  using (true);
+drop policy if exists audit_log_insert_self on public.audit_log;
+drop policy if exists audit_log_select_admin on public.audit_log;
+
+create policy audit_log_insert_self
+  on public.audit_log for insert to authenticated
+  with check (
+    public.is_active_employee()
+    and employee_id = public.current_employee_id()
+    and role = public.current_employee_role()
+  );
+
+create policy audit_log_select_admin
+  on public.audit_log for select to authenticated
+  using (public.current_employee_role() = 'admin');

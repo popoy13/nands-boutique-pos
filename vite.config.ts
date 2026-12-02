@@ -210,7 +210,6 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
         })
         tags.push(
           { tag: 'meta', attrs: { name: 'theme-color', content: '#7c3aed' }, injectTo: 'head' },
-          { tag: 'meta', attrs: { name: 'apple-mobile-web-app-capable', content: 'yes' }, injectTo: 'head' },
           { tag: 'meta', attrs: { name: 'apple-mobile-web-app-title', content: 'NANDS POS' }, injectTo: 'head' },
         )
         tags.push(

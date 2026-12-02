@@ -4,7 +4,7 @@
   "description": "Aplikasi kasir dan manajemen toko NANDS Boutique",
   "start_url": "./index.html",
   "scope": "./",
-  "display": "standalone",
+  "display": "browser",
   "orientation": "any",
   "theme_color": "#7c3aed",
   "background_color": "#f8fafc",
